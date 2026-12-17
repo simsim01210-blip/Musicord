@@ -29,4 +29,4 @@ The project will use a reproducible build from reviewed source control revisions
 
 ## Privacy
 
-Music service credentials and browser sessions are processed through the service's login interface and stored locally in the user's WebView2 profile. The app displays requested music metadata and library contents. Optional lyric search sends song and artist names to LRCLIB. Optional listening activity shares the song and artist with Discord. The artist or album artwork can be fetched through the music provider's content distribution service. The applicable third-party policies are available from [Spotify](https://www.spotify.com/legal/privacy-policy/), [SoundCloud](https://soundcloud.com/pages/privacy), [Google](https://policies.google.com/privacy), and [Discord](https://discord.com/privacy). This policy text is a review draft.
+See the [Musicord privacy statement (English and Korean)](PRIVACY.md) for the current release review, local data handling, third-party services and removal options.

@@ -34,3 +34,6 @@ jobs:
       - name: Record preview digest
         shell: pwsh
         run: Get-FileHash -LiteralPath artifacts/Musicord-Store-Preview.exe -Algorithm SHA256
+      - name: Inspect embedded binary signatures
+        shell: pwsh
+        run: ./verify-store-package.ps1 -Installer artifacts/Musicord-Store-Preview.exe

@@ -7,6 +7,8 @@ using System.Reflection;
 using Microsoft.Web.WebView2.Core;
 [assembly: AssemblyTitle("Musicord")]
 [assembly: AssemblyProduct("Musicord")]
+[assembly: AssemblyCompany("Musicord")]
+[assembly: AssemblyFileVersion("2.7.1.0")]
 [assembly: AssemblyVersion("2.7.1.0")]
 
 static class Musicord {

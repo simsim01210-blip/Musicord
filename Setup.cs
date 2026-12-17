@@ -13,6 +13,9 @@ using System.Collections.Generic;
 using System.Web.Script.Serialization;
 using Microsoft.Win32;
 [assembly: AssemblyTitle("Musicord")]
+[assembly: AssemblyProduct("Musicord")]
+[assembly: AssemblyCompany("Musicord")]
+[assembly: AssemblyFileVersion("2.7.1.0")]
 [assembly: AssemblyVersion("2.7.1.0")]
 
 partial class Setup {

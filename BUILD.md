@@ -18,6 +18,14 @@ The first script retrieves the pinned WebView2 SDK and the upstream Vencord Inst
 
 The repository's Windows build verification workflow executes these same scripts on GitHub Actions. It records the preview digest and does not publish unsigned binaries.
 
+The verifier reports Authenticode status, signer and SHA-256 for the installer and each embedded PE file without launching the installer. For a finished release, run the verifier with the `-RequireSigned` option from a clean Windows environment:
+
+```powershell
+pwsh -File .\verify-store-package.ps1 -Installer <signed-installer.exe> -RequireSigned
+```
+
+Passing this check is a prerequisite for release. Microsoft-trusted certificate chains, signing authorization, and the certification requirements must also be verified.
+
 ## Release requirements
 
 The upstream installer binary in the development build is unsigned. Microsoft Store EXE/MSI submission requires trusted signatures on all embedded PE files as well as the installer. The pinned upstream CLI may need a supported signed release or an independently reviewed build from source with a permitted signing arrangement. The upstream project source archive is included for review. SignPath does not permit using its certificate for arbitrary upstream binaries.
