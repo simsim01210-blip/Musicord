@@ -16,6 +16,8 @@ pwsh -File .\build-store-preview.ps1
 
 The first script retrieves the pinned WebView2 SDK and the upstream Vencord Installer binary for local development. It validates the installer digest against the upstream release. The second builds Vencord and the Musicord installer using the Store entry point, then runs the installer self-test in a temporary fixture. The resulting unsigned binary is written to `artifacts/Musicord-Store-Preview.exe`.
 
+The repository's Windows build verification workflow executes these same scripts on GitHub Actions. It records the preview digest and does not publish unsigned binaries.
+
 ## Release requirements
 
 The upstream installer binary in the development build is unsigned. Microsoft Store EXE/MSI submission requires trusted signatures on all embedded PE files as well as the installer. The pinned upstream CLI may need a supported signed release or an independently reviewed build from source with a permitted signing arrangement. The upstream project source archive is included for review. SignPath does not permit using its certificate for arbitrary upstream binaries.
