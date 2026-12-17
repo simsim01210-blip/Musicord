@@ -1,0 +1,10 @@
+/artifacts/
+/package/
+/webview/
+/webview-sdk.zip
+/VencordInstallerCli.exe
+/payload.zip
+/session-error.txt
+/setup-error.txt
+/vencord-src/node_modules/
+/vencord-src/dist/
