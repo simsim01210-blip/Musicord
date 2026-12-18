@@ -949,8 +949,9 @@ function snapshot(){
  const b=bar();if(!b)return null;
  const m=navigator.mediaSession?.metadata,v=media();
  const titleNode=q(yt?".title.ytmusic-player-bar,.content-info-wrapper .title,.title":"[data-testid=context-item-link],[data-testid=context-item-info-title] a,a[href*='/track/']",b);
- const title=txt(titleNode)||m?.title;if(!title)return null;
- const artist=txt(q(yt?".byline a,.byline,.subtitle a":'[data-testid=context-item-info-artist],a[href*="/artist/"]',b))||m?.artist||"";
+ const advert=advertising();
+ const title=advert?"Spotify 광고":txt(titleNode)||m?.title;if(!title)return null;
+ const artist=advert?"":txt(q(yt?".byline a,.byline,.subtitle a":'[data-testid=context-item-info-artist],a[href*="/artist/"]',b))||m?.artist||"";
  const split=txt(q(".time-info",b)).split("/");
  const volumeSlider=slider("volume"),vol=Number(volumeSlider?.value??attr(volumeSlider,"aria-valuenow"))/(Number(volumeSlider?.max)||1);
  const play=button("toggle"),repeat=button("repeat"),shuffle=button("shuffle");
@@ -961,10 +962,10 @@ function snapshot(){
  const playing=(v?!v.paused:navigator.mediaSession?.playbackState==="playing")||/pause|일시.?정지/i.test(attr(play,"aria-label")+attr(play,"title"))||!!q("[data-testid=hold-button]",play);
  const muted=v?v.muted||v.volume===0:vol===0||/unmute|음소거 해제/i.test(attr(button("mute"),"aria-label"));
  const art=picture(q(yt?".thumbnail-image-wrapper,.middle-controls,.content-info-wrapper":"[data-testid=cover-art-image], [data-testid=now-playing-widget]",b))||picture(b)||m?.artwork?.at(-1)?.src||"";
- return {service:name,title,artist,url:linkFor(key),art,playing:!!playing,lyrics:typeof serviceLyrics==="function"?serviceLyrics(v):null,
+ return {service:name,title,artist,url:advert?"":linkFor(key),art:advert?"":art,playing:!!playing,lyrics:!advert&&typeof serviceLyrics==="function"?serviceLyrics(v):null,
  position:v?.currentTime??time(yt?split[0]:txt(q("[data-testid=playback-position]",b))),duration,volume:v?.volume??Math.max(0,Math.min(1,vol||0)),muted,
- shuffle:!!isOn(shuffle),repeat:repeatState(repeat),advert:advertising(),
- controls:{...controls,volume:!!v||available(volumeSlider),seek:duration>0&&(!!v||available(slider("seek"))),mute:!!v||controls.mute}};
+ shuffle:!!isOn(shuffle),repeat:repeatState(repeat),advert,
+ controls:{...controls,volume:!!v||available(volumeSlider),seek:!advert&&duration>0&&(!!v||available(slider("seek"))),mute:!!v||controls.mute}};
 }
 function control({action,value}){
  const v=media();
@@ -1065,7 +1066,7 @@ function matches(t,item){
 }
 function advertising(){
  const b=bar();
- return !!b&&(!!q('[data-testid="ad-slot"],[data-testid="ad-player"]',b)||/(^|\n)(광고|Advertisement)(\n|$)/i.test(b.innerText||""));
+ return !!b&&(!!q('[data-testid="ad-slot"],[data-testid="ad-player"],[data-testid="ad-label"]',b)||/(^|\n)\s*(광고|Advertisement|Ad)\s*(\n|$)/i.test(b.innerText||""));
 }
 function pauseLabel(n){return /pause|일시.?정지/i.test(attr(n,"aria-label")+attr(n,"title"))}
 async function verifySelection(item,before,epoch){

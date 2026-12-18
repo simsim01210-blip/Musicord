@@ -130,6 +130,7 @@ section[class*="panels_"]:has(.soundcloud-controls),section[class*="panels-"]:ha
 
 const VERSION="2.7.1";
 const STALE_AFTER = 6500;
+const MUSICORD_AD_COVER = "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1254 1254"><path fill="#000" d="M0 0h1254v1254H0z"/><path fill="#fff" d="M170 897 200 687 332 644 297 897ZM335 897 398 452 536 407 469 897ZM518 897 566 552 697 597 650 897ZM697 897 771 382 914 336 830 897ZM880 897 923 605 1068 644 1025 897Z"/></svg>');
 const MUSICORD_REPOSITORY="https://github.com/simsim01210-blip/Musicord";
 const MUSICORD_DOWNLOAD_URL=MUSICORD_REPOSITORY+"/releases/latest/download/Musicord-Setup.exe";
 
@@ -2377,7 +2378,8 @@ export class Panel {
         const {Clickable, SvgIcon} = UI.LibraryComponents;
         const create = React.createElement;
         const {track} = this.current;
-        const original = safeCover(track.art);
+        const spotifyAd = track.service === "Spotify" && track.advert === true;
+        const original = spotifyAd ? MUSICORD_AD_COVER : safeCover(track.art);
         if (original !== this.coverSource) {
             this.clearCoverMotion();
             this.coverSource = original;
@@ -2435,7 +2437,7 @@ export class Panel {
                 className: classes._spotifycontrolscovermaximizer,
                 name: SvgIcon.Names.LEFT_CARET
             })),
-            create(this.TrackDetails, {key:this.clock?.identity, title: track.title, artist: track.artist, service: track.service, idle: track.idle, expanded: this.expanded}),
+            create(this.TrackDetails, {key:this.clock?.identity, title: spotifyAd ? "Spotify 광고" : track.title, artist: spotifyAd ? "" : track.artist, service: track.service, idle: track.idle, expanded: this.expanded}),
             create("div", {className: "sc-transport"},
                 this.expanded && this.control("copy", "곡 링크 복사"),
                 this.expanded && this.control("shuffle", "셔플", 0, track.shuffle),
