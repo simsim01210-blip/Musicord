@@ -266,8 +266,13 @@ function playerStyle(BDFDB) {
             pointer-events:none!important; user-select:none; -webkit-app-region:no-drag;
             height:96px; padding:0; box-sizing:border-box; overflow:hidden;
             color:#fff!important; background:transparent!important; text-align:center;
-            opacity:1!important; filter:none!important;
+            opacity:1!important; filter:none!important; isolation:isolate;
             font:700 16px/20px "Noto Sans KR","Malgun Gothic",sans-serif;
+        }
+        .sc-live-lyrics::before {
+            content:""; position:absolute; inset:3px 5px; z-index:0;
+            background:rgba(48,48,52,.68); border-radius:8px;
+            pointer-events:none;
         }
         .sc-live-lyrics,.sc-live-lyrics .sc-line {
             color:#fff!important; -webkit-text-fill-color:#fff!important; -webkit-text-stroke:0!important;
@@ -276,7 +281,7 @@ function playerStyle(BDFDB) {
         }
         .sc-live-lyrics[hidden] {display:none!important}
         .sc-live-lyrics .sc-line {
-            position:absolute; left:4px; right:4px; top:50%; display:-webkit-box;
+            position:absolute; z-index:1; left:8px; right:8px; top:50%; display:-webkit-box;
             transform:translateY(-50%); color:white!important; background:transparent!important;
             opacity:1; filter:none;
             -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; overflow-wrap:anywhere;
@@ -425,7 +430,19 @@ function playerStyle(BDFDB) {
         .soundcloud-controls .sc-playback-track[role="slider"]::after {
             content:"";position:absolute;inset:-4px 0;background:transparent;
         }
-        .soundcloud-controls .sc-playback-track[role="slider"]:is(:hover,:focus-visible) > .sc-progress-fill {
+        .soundcloud-controls .sc-playback-track[role="slider"] { touch-action:none; user-select:none; }
+        .soundcloud-controls .sc-playback-track[data-dragging] { cursor:grabbing; }
+        .soundcloud-controls .sc-progress-thumb {
+            position:absolute; inset:0; transform:translateX(-100%);
+            pointer-events:none; will-change:transform; z-index:1;
+        }
+        .soundcloud-controls .sc-progress-thumb::after {
+            content:""; position:absolute; right:0; top:50%; width:9px; height:9px;
+            border-radius:50%; background:#fff; transform:translate(50%,-50%);
+            transition:scale 120ms ease;
+        }
+        .soundcloud-controls .sc-playback-track[data-dragging] .sc-progress-thumb::after { scale:1.18; }
+        .soundcloud-controls .sc-playback-track[role="slider"]:is(:hover,:focus-visible,[data-dragging]) > .sc-progress-fill {
             background:var(--SC-spotify-green);
         }
         .soundcloud-controls [role="slider"] { cursor: pointer; }
@@ -1339,7 +1356,7 @@ class PlayerLyrics {
     fitLines(){
         const el=this.node;
         if(!el || el.hidden || !el.isConnected)return;
-        const width=el.clientWidth-10;
+        const width=el.clientWidth-16;
         if(width<=0)return;
         const ctx=this.measure ||= document.createElement("canvas").getContext("2d");
         if(!ctx)return;
@@ -1952,6 +1969,7 @@ module.exports = class SoundCloudControls {
         this.saveExpansion = null;
         this.progressFrame = null;
         this.captureProgress = node => {
+            if (this.seekDrag && this.progressBar !== node) this.cancelSeekDrag();
             this.progressBar = node;
             this.updateProgress();
         };
@@ -1963,6 +1981,12 @@ module.exports = class SoundCloudControls {
             this.progressAnimation?.cancel();
             this.progressAnimation = null;
             this.progressFill = node;
+            this.updateProgress();
+        };
+        this.captureThumb = node => {
+            this.thumbAnimation?.cancel();
+            this.thumbAnimation = null;
+            this.progressThumb = node;
             this.updateProgress();
         };
         this.reportedFont = false;
@@ -2018,6 +2042,9 @@ module.exports = class SoundCloudControls {
         this.catalogRequests.clear();
         clearTimeout(this.progressFrame);
         this.progressAnimation?.cancel();
+        this.thumbAnimation?.cancel();
+        this.cancelSeekDrag();
+        this.pendingSeek = null;
         this.progressFrame = null;
         this.clock = null;
         this.coverSource = null;
@@ -2054,6 +2081,18 @@ module.exports = class SoundCloudControls {
             } else this.pendingToggle = null;
         }
         this.clock = updateClock(this.clock, this.current, performance.now(), Date.now());
+        if (this.pendingSeek) {
+            const pending = this.pendingSeek;
+            if (this.clock?.identity !== pending.identity || this.clock.duration !== pending.duration || Date.now() >= pending.expires) {
+                this.pendingSeek = null;
+            } else {
+                const now = performance.now();
+                const expected = positionAt(pending, now);
+                const reported = Math.max(0, Number(this.current.track.position) || 0);
+                if (this.current.receivedAt > pending.receivedAt && Math.abs(reported - expected) < 1.6) this.pendingSeek = null;
+                else this.clock = {...this.clock, position:expected, at:now, rate:1};
+            }
+        }
         this.lyrics.sync();
         if (!this.pendingToggle?.playing) this.activity.sync(this.current);
         if (!this.current && !this.root) return;
@@ -2088,30 +2127,36 @@ module.exports = class SoundCloudControls {
         const bar = this.progressBar;
         const clock = this.clock;
         if (!bar || !clock) return;
-        const position = positionAt(clock, now);
+        if (this.seekDrag && (this.seekDrag.identity !== clock.identity || this.seekDrag.duration !== clock.duration || !this.current?.track.controls?.seek)) this.cancelSeekDrag();
+        const position = this.seekDrag ? this.seekDrag.fraction * clock.duration : positionAt(clock, now);
         const fill = this.progressFill;
-        const moving = clock.playing && position < clock.duration;
+        const thumb = this.progressThumb;
+        const moving = !this.seekDrag && clock.playing && position < clock.duration;
         clearTimeout(this.progressFrame);
-        if (fill && moving && fill.animate) {
-            let anim = this.progressAnimation;
-            if (!anim || this.progressDuration !== clock.duration) {
-                anim?.cancel();
-                this.progressDuration = clock.duration;
-                anim = this.progressAnimation = fill.animate(
-                    [{transform:"scaleX(0)"},{transform:"scaleX(1)"}],
-                    {duration:clock.duration*1000, easing:"linear", fill:"both"});
-                anim.currentTime = position*1000;
+        const fraction = clock.duration ? position/clock.duration : 0;
+        const updateLayer = (node, animation, transform, start, end) => {
+            if (!node) return null;
+            if (moving && node.animate) {
+                if (!animation || this.progressDuration !== clock.duration) {
+                    animation?.cancel();
+                    animation = node.animate([{transform:start},{transform:end}],
+                        {duration:clock.duration*1000,easing:"linear",fill:"both"});
+                    animation.currentTime = position*1000;
+                }
+                if (Math.abs(animation.currentTime-position*1000)>85 || animation.playState==="finished") {
+                    animation.currentTime = position*1000;
+                    if (animation.playState!=="running") animation.play();
+                }
+                if (Math.abs(animation.playbackRate-clock.rate)>.002) animation.updatePlaybackRate(clock.rate);
+                return animation;
             }
-            if (Math.abs(anim.currentTime-position*1000)>85 || anim.playState==="finished") {
-                anim.currentTime = position*1000;
-                if (anim.playState!=="running") anim.play();
-            }
-            if (Math.abs(anim.playbackRate-clock.rate)>.002) anim.updatePlaybackRate(clock.rate);
-        } else if (fill) {
-            this.progressAnimation?.cancel();
-            this.progressAnimation = null;
-            fill.style.transform = "scaleX(" + (clock.duration ? position/clock.duration : 0) + ")";
-        }
+            animation?.cancel();
+            node.style.transform = transform;
+            return null;
+        };
+        this.progressAnimation = updateLayer(fill,this.progressAnimation,`scaleX(${fraction})`,"scaleX(0)","scaleX(1)");
+        this.thumbAnimation = updateLayer(thumb,this.thumbAnimation,`translateX(${(fraction-1)*100}%)`,"translateX(-100%)","translateX(0%)");
+        this.progressDuration = clock.duration;
         const shownTime = formatTime(position);
         if (this.elapsedText && this.elapsedText.textContent !== shownTime) this.elapsedText.textContent = shownTime;
         if (bar.getAttribute("role") === "slider") {
@@ -2125,6 +2170,22 @@ module.exports = class SoundCloudControls {
             const next = Math.min(Math.floor(position)+1, clock.duration);
             this.progressFrame = setTimeout(() => this.updateProgress(), (next-position)*1000/clock.rate+5);
         }
+    }
+
+    cancelSeekDrag() {
+        const drag = this.seekDrag;
+        this.seekDrag = null;
+        drag?.node.removeAttribute("data-dragging");
+    }
+
+    moveSeekDrag(event) {
+        const drag = this.seekDrag;
+        if (!drag || drag.pointerId !== event.pointerId) return false;
+        const bounds = drag.node.getBoundingClientRect();
+        if (!bounds.width) return false;
+        drag.fraction = Math.max(0, Math.min(1, (event.clientX-bounds.left)/bounds.width));
+        this.updateProgress();
+        return true;
     }
 
     render() {
@@ -2444,19 +2505,41 @@ module.exports = class SoundCloudControls {
                     "aria-label": "재생 위치",
                     "aria-valuemin": 0,
                     "aria-valuemax": Math.floor(duration),
-                    onClick: event => {
-                        const bounds = event.currentTarget.getBoundingClientRect();
-                        if (bounds.width) seek((event.clientX - bounds.left) / bounds.width);
+                    onPointerDown: event => {
+                        if (event.button !== 0 || !event.isPrimary || !this.clock) return;
+                        event.preventDefault();
+                        const node = event.currentTarget;
+                        node.focus({preventScroll:true});
+                        node.setPointerCapture(event.pointerId);
+                        node.setAttribute("data-dragging", "");
+                        this.seekDrag = {node, pointerId:event.pointerId, identity:this.clock.identity,
+                            duration:this.clock.duration, fraction:positionAt(this.clock,performance.now()) / this.clock.duration};
+                        this.moveSeekDrag(event);
+                    },
+                    onPointerMove: event => this.moveSeekDrag(event),
+                    onPointerUp: event => {
+                        if (!this.moveSeekDrag(event) || !this.seekDrag) return;
+                        const fraction = this.seekDrag.fraction;
+                        this.cancelSeekDrag();
+                        seek(fraction);
+                        this.updateProgress();
+                    },
+                    onLostPointerCapture: event => {
+                        if (this.seekDrag?.pointerId !== event.pointerId) return;
+                        this.cancelSeekDrag();
+                        this.updateProgress();
                     },
                     onKeyDown: event => {
                         const adjustment = {ArrowLeft: -5, ArrowDown: -5, ArrowRight: 5, ArrowUp: 5, Home: -duration, End: duration}[event.key];
                         if (!Number.isFinite(adjustment)) return;
                         event.preventDefault();
+                        event.stopPropagation();
                         const position = this.clock ? positionAt(this.clock, performance.now()) : Number(track.position) || 0;
                         seek((position + adjustment) / duration);
                     }
                 } : {})
-            }, create("div", {key:this.clock?.identity, ref:this.captureFill, className: classes._spotifycontrolsbarfill + " sc-progress-fill"})),
+            }, create("div", {key:"fill:"+this.clock?.identity, ref:this.captureFill, className: classes._spotifycontrolsbarfill + " sc-progress-fill", "aria-hidden":true}),
+                canSeek && create("div", {key:"thumb:"+this.clock?.identity, ref:this.captureThumb, className:"sc-progress-thumb", "aria-hidden":true})),
             create("div", {className: classes._spotifycontrolsbartext + " sc-time-row"},
                 create(TextElement, {size: TextElement.Sizes.SIZE_10}, create("span", {ref: this.captureElapsed})),
                 create(TextElement, {size: TextElement.Sizes.SIZE_10}, formatTime(duration)),
@@ -2622,6 +2705,7 @@ module.exports = class SoundCloudControls {
             this.refresh();
         } else if (action === "seek" && this.clock) {
             this.clock = {...this.clock, position: value * this.clock.duration, at: performance.now()};
+            this.pendingSeek = {...this.clock, rate:1, expires:Date.now()+1600};
             this.lyrics.draw();
             this.updateProgress();
         }
