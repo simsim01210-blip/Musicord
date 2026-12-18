@@ -44,12 +44,16 @@ sealed partial class AccountPlayer : LoginFrame {
 #endif
     readonly int index,token;
     readonly JavaScriptSerializer json=new JavaScriptSerializer{MaxJsonLength=524288,RecursionLimit=16};
-    readonly PlayerView main=new PlayerView(),library=new PlayerView();
+    readonly PlayerView main=new PlayerView();
+    PlayerView library;
+    Task libraryInit;
     // Keep media controllers independent of the login form's visibility and lifetime.
     sealed class PlayerView : NativeWindow,IDisposable {
         CoreWebView2Controller controller;
-        bool closed;
+        bool closed,suspending;
+        int visibilityRevision;
         public CoreWebView2 CoreWebView2 {get{return controller==null?null:controller.CoreWebView2;}}
+        public bool Sleeping {get{return suspending||(controller!=null&&controller.CoreWebView2.IsSuspended);}}
         public async Task EnsureCoreWebView2Async(CoreWebView2Environment env){
             CreateHandle(new CreateParams{Caption="Musicord",Width=1100,Height=760});
             var view=await env.CreateCoreWebView2ControllerAsync(Handle);
@@ -57,6 +61,30 @@ sealed partial class AccountPlayer : LoginFrame {
             controller=view;
             view.Bounds=new Rectangle(0,0,1100,760);
             view.IsVisible=true;
+        }
+        public void Wake(){
+            var view=controller;
+            if(view==null)return;
+            visibilityRevision++;
+            if(view.CoreWebView2.IsSuspended)view.CoreWebView2.Resume();
+            if(!view.IsVisible)view.IsVisible=true;
+        }
+        void RestoreVisibility(CoreWebView2Controller view){
+            if(controller!=view)return;
+            try{Wake();}catch(InvalidOperationException){}catch(System.Runtime.InteropServices.COMException){}
+        }
+        public async void Sleep(){
+            var view=controller;
+            if(view==null||Sleeping)return;
+            int revision=++visibilityRevision;
+            suspending=true;
+            try{
+                view.IsVisible=false;
+                bool suspended=await view.CoreWebView2.TrySuspendAsync();
+                if(!suspended||revision!=visibilityRevision)RestoreVisibility(view);
+            }catch(InvalidOperationException){RestoreVisibility(view);}
+            catch(System.Runtime.InteropServices.COMException){RestoreVisibility(view);}
+            finally{suspending=false;}
         }
         public void Dispose(){
             closed=true;
@@ -69,8 +97,10 @@ sealed partial class AccountPlayer : LoginFrame {
     int lookupGeneration;
     bool started,ready,disposed,requested;
     volatile bool quiet;
+    bool catalogOpen,idleMaintenance;
+    DateTime lastUse=DateTime.UtcNow,lastCatalogUse=DateTime.UtcNow,nextTrim=DateTime.MinValue,nextSleep=DateTime.MinValue;
     internal static int PollInterval {
-        get { var w=window;return w!=null&&w.Live&&w.quiet?1600:800; }
+        get { var w=window;return w!=null&&w.Live&&w.quiet?1900:800; }
     }
     readonly string awaitingTrack;
     string Origin{get{return Origins[index];}}
@@ -181,7 +211,7 @@ sealed partial class AccountPlayer : LoginFrame {
         SaveVolumeLimit();
         disposed=true;Hide();
         try{await ReleaseLogin();}
-        finally{main.Dispose();library.Dispose();auth.Dispose();Application.ExitThread();}
+        finally{main.Dispose();ReleaseLibrary();auth.Dispose();Application.ExitThread();}
     }
     async void Initialize(){
         try{
@@ -303,6 +333,7 @@ sealed partial class AccountPlayer : LoginFrame {
         }finally{waitingForSetup=false;}
         if(!requested||!Live||completing)return;
         if(FocusPopup())return;
+        if(auth.CoreWebView2.IsSuspended)auth.CoreWebView2.Resume();
         if(Visible){ShowInWorkArea();if(index==2&&MembershipPage(auth.CoreWebView2.Source))auth.CoreWebView2.Navigate(MusicSignIn);return;}
         ChangeMode(started);
         returnedToMusic=false;
@@ -314,10 +345,16 @@ sealed partial class AccountPlayer : LoginFrame {
         if(started||!Live)return;
         started=true;
         if(!temporaryPlatform)Save(Codes[index]);
-        if(auth.CoreWebView2!=null)auth.CoreWebView2.Navigate("about:blank");
         state=Placeholder(index,"보관함 연결 중…",false);
         try{
-            await Task.WhenAll(Init(main,environment,true),Init(library,environment,false));
+            await ReleaseLogin();
+            if(!Live)return;
+            if(!Visible)auth.Hide();
+            if(auth.CoreWebView2!=null&&!Visible){
+                try{await auth.CoreWebView2.TrySuspendAsync();}catch(InvalidOperationException){}catch(System.Runtime.InteropServices.COMException){}
+                if(Visible&&auth.CoreWebView2.IsSuspended)auth.CoreWebView2.Resume();
+            }
+            await Init(main,environment,true);
             if(!Live)return;
             main.CoreWebView2.Navigate(Origin+Landing[index]);
             WatchStartup();
@@ -332,8 +369,49 @@ sealed partial class AccountPlayer : LoginFrame {
         }
     }
     bool Allowed(string url){return url!=null&&url.StartsWith(Origin+"/",StringComparison.Ordinal);}
+    async Task<PlayerView> EnsureLibrary(){
+        lastCatalogUse=DateTime.UtcNow;
+        if(libraryInit!=null){var pending=library;await libraryInit;if(library!=pending)throw new ObjectDisposedException("Library");pending.Wake();return pending;}
+        if(library!=null){library.Wake();return library;}
+        var view=new PlayerView();library=view;
+        var init=Init(view,environment,false);libraryInit=init;
+        try{await init;if(!Live||library!=view)throw new ObjectDisposedException("Library");return view;}
+        catch{if(library==view){library=null;view.Dispose();}throw;}
+        finally{if(libraryInit==init)libraryInit=null;}
+    }
+    void ReleaseLibrary(){
+        var view=library;library=null;libraryInit=null;
+        lookupGeneration++;spotifyReadId=-1;musicPage="";ytPage="";ytRequest="";ytSent.Clear();
+        if(view!=null)view.Dispose();
+    }
+    bool CanSleep(){return Live&&started&&ready&&quiet&&running==null&&requests.Count==0&&(DateTime.UtcNow-lastUse).TotalSeconds>=20;}
+    static long CacheBytes(string root){
+        long bytes=0;
+        foreach(string relative in new[]{@"EBWebView\Default\Cache",@"EBWebView\Default\Code Cache",@"EBWebView\Default\Service Worker\CacheStorage"}){
+            string dir=Path.Combine(root,relative);
+            if(!Directory.Exists(dir))continue;
+            try{foreach(string file in Directory.EnumerateFiles(dir,"*",SearchOption.AllDirectories))try{bytes+=new FileInfo(file).Length;}catch(IOException){}}
+            catch(IOException){}catch(UnauthorizedAccessException){}
+        }
+        return bytes;
+    }
+    async void OptimizeIdle(){
+        if(idleMaintenance||!CanSleep()||main.Sleeping||DateTime.UtcNow<nextSleep)return;
+        idleMaintenance=true;
+        nextSleep=DateTime.UtcNow.AddSeconds(10);
+        try{
+            if(!test&&!catalogOpen&&DateTime.UtcNow>=nextTrim){
+                nextTrim=DateTime.UtcNow.AddMinutes(30);
+                long bytes=await Task.Run(()=>CacheBytes(profile));
+                if(bytes>=128L*1024*1024&&CanSleep()&&!catalogOpen&&main.CoreWebView2!=null)
+                    await main.CoreWebView2.Profile.ClearBrowsingDataAsync(CoreWebView2BrowsingDataKinds.DiskCache|CoreWebView2BrowsingDataKinds.CacheStorage);
+            }
+            if(CanSleep())main.Sleep();
+        }catch(InvalidOperationException){}catch(System.Runtime.InteropServices.COMException){}
+        finally{idleMaintenance=false;}
+    }
     void Send(PlayerView view,string data){
-        if(Live&&view.CoreWebView2!=null&&Allowed(view.CoreWebView2.Source))view.CoreWebView2.PostWebMessageAsJson(data);
+        if(Live&&view!=null&&view.CoreWebView2!=null&&Allowed(view.CoreWebView2.Source))view.CoreWebView2.PostWebMessageAsJson(data);
     }
     // Remember only explicit slider changes. A background player refresh is
     // never a request to turn up the volume, including after a track change.
@@ -443,6 +521,14 @@ sealed partial class AccountPlayer : LoginFrame {
     }
     void Forward(string data,Dictionary<string,object> cmd){
         if(!Live||!started)return;
+        if(cmd==null){
+            if(library!=null&&libraryInit==null&&running==null&&requests.Count==0&&(DateTime.UtcNow-lastCatalogUse).TotalSeconds>=20){
+                if(!catalogOpen)ReleaseLibrary();
+                else if(!library.Sleeping){lastCatalogUse=DateTime.UtcNow;library.Sleep();}
+            }
+            if(main.Sleeping)return;
+            if(CanSleep()&&DateTime.UtcNow>=nextSleep){OptimizeIdle();return;}
+        }
         if(cmd==null && index==1 && !test){
             var mode=Path.Combine(Bridge.Folder,"lyrics.json");
             try{
@@ -452,6 +538,14 @@ sealed partial class AccountPlayer : LoginFrame {
         }
         if(cmd!=null){
             string action=(string)cmd["action"];
+            if(action=="platform")return;
+            if(action=="catalogClose"){
+                catalogOpen=false;
+                if(running==null&&requests.Count==0)ReleaseLibrary();
+                return;
+            }
+            lastUse=DateTime.UtcNow;
+            main.Wake();
             if(action=="volume"||action=="mute")FinishInitialVolume();
             if(action=="volume"){
                 volumeLimits[index]=Convert.ToDouble(cmd["value"],System.Globalization.CultureInfo.InvariantCulture);
@@ -465,12 +559,12 @@ sealed partial class AccountPlayer : LoginFrame {
                 Send(main,json.Serialize(new{type="control",action="volume",value=volumeLimits[index]}));
                 CheckVolume();return;
             }
-            if(action=="platform")return;
             if(action=="catalog"||action=="playItem"){
+                catalogOpen=true;
+                lastCatalogUse=DateTime.UtcNow;
                 if(action=="playItem")quiet=false;
                 Enqueue(cmd);return;
             }
-            if(action=="catalogClose")return;
             quiet=false;
         }
         Send(main,data);
@@ -499,6 +593,7 @@ sealed partial class AccountPlayer : LoginFrame {
         if(key==null||!cache.TryGetValue(key,out saved)||DateTime.UtcNow-ages[key]>=TimeSpan.FromSeconds(45))return false;
         if(running!=null&&Equals(running["kind"],c["kind"]))return false;
         if(requests.Any(x=>CacheKey(x)==key&&(x.ContainsKey("refresh")||Equals(x["more"],true))))return false;
+        if(index!=0&&library==null&&saved.ContainsKey("more")&&Equals(saved["more"],true))return false;
         if(IsSearch(c)&&saved.ContainsKey("more")&&Equals(saved["more"],true)){
             string query=Uri.EscapeDataString((string)c["query"]);
             if(index==1&&musicPage!=Origin+"/search/"+query+"/tracks"||index==2&&ytPage!="/search?q="+query)return false;
@@ -529,6 +624,7 @@ sealed partial class AccountPlayer : LoginFrame {
             foreach(var entry in older.Where(BackgroundRequest))requests.Enqueue(entry);
         }else requests.Enqueue(cmd);
         Pump();
+        if(!catalogOpen&&running==null&&requests.Count==0)ReleaseLibrary();
     }
     void Pump(){
         if(!Live||running!=null||!ready||requests.Count==0)return;
@@ -546,6 +642,7 @@ sealed partial class AccountPlayer : LoginFrame {
         running=null;
         if(!((string)c["request"]).StartsWith("0-"))Bridge.Receive(json.Serialize(new{type="catalog",request=c["request"],status="error",message="응답이 늦어요. 목록을 다시 선택해 주세요."}));
         Pump();
+        if(!catalogOpen&&running==null&&requests.Count==0)ReleaseLibrary();
     }
     void Warm(){
         if(index==2&&!test)return;
@@ -556,7 +653,9 @@ sealed partial class AccountPlayer : LoginFrame {
         if(!Live)return;
         if(type=="state"){
             var track=msg["track"] as Dictionary<string,object>;
-            quiet=track==null||!Equals(track["playing"],true);
+            object advert;
+            quiet=track==null||(!Equals(track["playing"],true)&&(!track.TryGetValue("advert",out advert)||!Equals(advert,true)));
+            if(!quiet)lastUse=DateTime.UtcNow;
             if(track==null)state=awaitingTrack;
             else{
                 ReconcileVolume(track);
@@ -564,7 +663,13 @@ sealed partial class AccountPlayer : LoginFrame {
                 state=json.Serialize(new{type="state",library=true,track=track});
             }
             Bridge.Publish(state);
-            if(!ready){ready=true;Warm();}
+            if(!ready){
+                ready=true;
+#if TEST
+                if(test&&!endToEnd)Warm();else
+#endif
+                Pump();
+            }
             return;
         }
         if(type!="catalog"||running==null||!Equals(running["request"],msg["request"]))return;
@@ -601,6 +706,7 @@ sealed partial class AccountPlayer : LoginFrame {
         }
 #endif
         Pump();
+        if(!catalogOpen&&running==null&&requests.Count==0)ReleaseLibrary();
     }
 #if TEST
     static bool endToEnd;

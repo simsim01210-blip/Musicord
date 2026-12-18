@@ -17,7 +17,8 @@ import { createRoot, React, ReactDOM, FluxDispatcher, UserSettingsProtoStore, Ap
 const api = () => VencordNative.pluginHelpers.Musicord;
 function schedulePanelRefresh(panel) {
     // Only live service lines need low latency. Timed lyrics schedule themselves.
-    const delay=panel.lyrics.mode && panel.clock?.playing && panel.lyrics.data?.line ? 100 : 350;
+    const delay=panel.lyrics.mode && panel.clock?.playing && panel.lyrics.data?.line ? 100 :
+        panel.clock?.playing || panel.catalogOpen || panel.pendingToggle || panel.pendingSeek ? 500 : 1000;
     if(panel.refreshDelay===delay)return;
     clearInterval(panel.timer);
     panel.refreshDelay=delay;
@@ -2252,8 +2253,10 @@ export class Panel {
         try{states=await api().states();}catch{}finally{this.busy=false;}
         if(this.stopped)return;
         const same=s=>s.session===this.current?.session;
-        this.current=states.find(s=>s.library&&s.track.playing)||states.find(s=>same(s)&&s.track.playing)||states.find(s=>s.track.playing)||states.find(s=>s.library)||states.find(same)||states[0]||idleState();
-        this.paint();
+        const previous=this.current;
+        const next=states.find(s=>s.library&&s.track.playing)||states.find(s=>same(s)&&s.track.playing)||states.find(s=>s.track.playing)||states.find(s=>s.library)||states.find(same)||states[0]||(previous?.session==="idle"?previous:idleState());
+        this.current=next;
+        if(!same(previous||{})||previous?.receivedAt!==next.receivedAt||!this.host?.isConnected||!this.host.querySelector(".soundcloud-controls")||this.pendingToggle||this.pendingSeek||!(Date.now()-this.lastReady<15000))this.paint();
         schedulePanelRefresh(this);
     }
     paint(){

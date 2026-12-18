@@ -6,7 +6,8 @@ import { createRoot, React, ReactDOM, FluxDispatcher, UserSettingsProtoStore, Ap
 const api = () => VencordNative.pluginHelpers.Musicord;
 function schedulePanelRefresh(panel) {
     // Only live service lines need low latency. Timed lyrics schedule themselves.
-    const delay=panel.lyrics.mode && panel.clock?.playing && panel.lyrics.data?.line ? 100 : 350;
+    const delay=panel.lyrics.mode && panel.clock?.playing && panel.lyrics.data?.line ? 100 :
+        panel.clock?.playing || panel.catalogOpen || panel.pendingToggle || panel.pendingSeek ? 500 : 1000;
     if(panel.refreshDelay===delay)return;
     clearInterval(panel.timer);
     panel.refreshDelay=delay;

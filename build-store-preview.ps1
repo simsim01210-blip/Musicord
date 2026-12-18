@@ -25,4 +25,10 @@ $script = $script.Replace('Set-Location $PSScriptRoot', 'Set-Location "' + $PSSc
 $script = $script.Replace('/target:winexe /win32icon:Musicord.ico', '/target:winexe /define:STORE_RELEASE /win32icon:Musicord.ico')
 $script = $script.Replace('../../outputs/Musicord-Setup.exe', './artifacts/Musicord-Store-Preview.exe')
 $script = $script.Replace('..\..\outputs\Musicord-Setup.exe', '.\artifacts\Musicord-Store-Preview.exe')
-& ([ScriptBlock]::Create($script))
+$previousBundle = $env:MUSICORD_BUNDLE_INSTALLER
+try {
+    $env:MUSICORD_BUNDLE_INSTALLER = '1'
+    & ([ScriptBlock]::Create($script))
+} finally {
+    $env:MUSICORD_BUNDLE_INSTALLER = $previousBundle
+}

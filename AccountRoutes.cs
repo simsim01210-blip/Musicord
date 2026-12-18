@@ -92,7 +92,9 @@ sealed partial class AccountPlayer {
             if(kind=="queue"){Send(main,json.Serialize(cmd));return;}
             string path=kind=="search"?"/search?q="+Uri.EscapeDataString((string)cmd["query"]):
                 kind=="playlists"?"/library/playlists":"/playlist?list="+list;
-            var lib=library.CoreWebView2;
+            var view=await EnsureLibrary();
+            if(!Live||running!=cmd)return;
+            var lib=view.CoreWebView2;
             bool more=Equals(cmd["more"],true)&&ytPage==path;
             if(!more||!ytSent.ContainsKey(path))ytSent[path]=new HashSet<string>();
             if(ytSent.Count>30){var activeSet=ytSent[path];ytSent.Clear();ytSent[path]=activeSet;}
@@ -104,7 +106,7 @@ sealed partial class AccountPlayer {
                 await Task.Delay(i<10?220:385);
                 if(!Live||running!=cmd)return;
                 if(!lib.Source.StartsWith(Origin+"/"))continue;
-                Send(library,json.Serialize(new{type="yt-read",kind=kind,request=rid,path=path,more=more,final=i==35}));
+                Send(view,json.Serialize(new{type="yt-read",kind=kind,request=rid,path=path,more=more,final=i==35}));
             }
             await Task.Delay(550);
             if(Live&&running==cmd)CatalogError(rid,"YouTube Music 계정과 보관함을 확인해 주세요.");
@@ -136,17 +138,23 @@ sealed partial class AccountPlayer {
             path="/search/"+Uri.EscapeDataString(query)+"/tracks";
         }else if(path==null||!System.Text.RegularExpressions.Regex.IsMatch(path,@"^/(collection/(tracks|playlists)|playlist/[a-zA-Z0-9]+)$"))return;
         int ticket=++lookupGeneration;
+        var request=running;
         int id=(int)msg["id"];
         spotifyReadId=id;
         bool refresh=running.ContainsKey("refresh");
-        if(origin+path!=musicPage||refresh||!Allowed(library.CoreWebView2.Source)){
-            musicPage=origin+path;library.CoreWebView2.Navigate(musicPage);
+        PlayerView view;
+        try{view=await EnsureLibrary();}
+        catch(Exception){if(Live&&running==request&&ticket==lookupGeneration)CatalogError(request["request"],"Spotify 목록을 다시 열어 주세요.");return;}
+        if(!Live||running!=request||ticket!=lookupGeneration)return;
+        var lib=view.CoreWebView2;
+        if(origin+path!=musicPage||refresh||!Allowed(lib.Source)){
+            musicPage=origin+path;lib.Navigate(musicPage);
         }
         for(int n=0;n<30&&!IsDisposed&&ticket==lookupGeneration;n++){
             await Task.Delay(n<12?150:390);
             if(!Live||ticket!=lookupGeneration)return;
-            if(library.CoreWebView2.Source.StartsWith(origin+"/"))
-                Send(library,json.Serialize(new{type="music-read",id=id,path=path,kind=msg["kind"],more=Equals(msg["more"],true),final=n>=24}));
+            if(lib.Source.StartsWith(origin+"/"))
+                Send(view,json.Serialize(new{type="music-read",id=id,path=path,kind=msg["kind"],more=Equals(msg["more"],true),final=n>=24}));
         }
         if(Live&&ticket==lookupGeneration){
             spotifyReadId=-1;musicPage="";
@@ -283,9 +291,13 @@ sealed partial class AccountPlayer {
                     pendingStart=json.Serialize(new{type="music-start",key=key,title=m["title"],request=m["request"]});
                     c.Navigate(origin+(origin==Origins[1]?"/track/":"/watch?v=")+key);return;
                 }
-                if(type=="navigate"&&Allowed(m["url"] as string)&&((string)m["url"]).StartsWith(origin+"/"))library.CoreWebView2.Navigate((string)m["url"]);
-                else if(type=="release"){lookupGeneration++;musicPage="";library.CoreWebView2.Navigate("about:blank");}
-                else if(type=="lookup")Send(library,data);
+                if(type=="navigate"&&Allowed(m["url"] as string)&&((string)m["url"]).StartsWith(origin+"/")){
+                    var view=await EnsureLibrary();if(Live&&library==view)view.CoreWebView2.Navigate((string)m["url"]);
+                }
+                else if(type=="release")ReleaseLibrary();
+                else if(type=="lookup"){
+                    var view=await EnsureLibrary();if(Live&&library==view)Send(view,data);
+                }
                 else if(type=="catalog"||type=="state")Receive(type,m);
             }catch(Exception err){if(test)Error(err);}
         };

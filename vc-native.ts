@@ -16,18 +16,23 @@ const flags = join(process.env.APPDATA!, "MusicControls", "expanded.json");
 const delay = 6500;
 let serial = 0;
 let commandTail = Promise.resolve();
+const stateCache = new Map<string, { mtime: number; size: number; state: any }>();
 
 export async function states() {
     try {
         const entries = (await readdir(folder)).filter(name => /^state-[0-9a-f]{32}\.json$/.test(name));
+        const current = new Set(entries);
+        for (const name of stateCache.keys()) if (!current.has(name)) stateCache.delete(name);
         return (await Promise.all(entries.slice(0, 40).map(async name => {
             try {
                 const file = join(folder, name);
                 const info = await stat(file);
-                if (info.size > 524288 || Date.now() - info.mtimeMs > delay) return;
-                const s = JSON.parse(await readFile(file, "utf8"));
+                if (info.size > 524288 || Date.now() - info.mtimeMs > delay) { stateCache.delete(name); return; }
+                const cached = stateCache.get(name);
+                const s = cached?.mtime === info.mtimeMs && cached.size === info.size ? cached.state : JSON.parse(await readFile(file, "utf8"));
+                if (cached?.state !== s) stateCache.set(name, { mtime: info.mtimeMs, size: info.size, state: s });
                 if (name === "state-" + s.session + ".json" && s.track?.title && Date.now()-s.receivedAt < delay) return s;
-            } catch {}
+            } catch {stateCache.delete(name);}
         }))).filter(Boolean);
     } catch { return []; }
 }

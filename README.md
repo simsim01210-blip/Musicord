@@ -4,6 +4,8 @@ Musicord is a Windows music controller for Discord Stable. It connects to SoundC
 
 The Store installer is being prepared as a traditional desktop installer. It requires an installed Discord Stable client and Microsoft Edge WebView2 Runtime, and changes Discord's startup files to connect the player. Installing may restart Discord. Musicord provides its own removal operation for restoring the original files.
 
+The lightweight standalone installer fetches the pinned Vencord Installer CLI over HTTPS during installation, verifies its SHA-256 digest before execution, and removes the downloaded tool after use. An internet connection is required. The Store preview continues to bundle its pinned installer dependency. Musicord may clear its WebView2 disk and CacheStorage caches when they exceed 128 MiB during an idle period. Account cookies and local account storage are retained.
+
 ## Source review
 
 This directory contains the source selected for review before public release. It excludes browser profiles, login sessions, local playback data, diagnostic captures, and personal configuration. The checked-in generated adapters and renderer can be regenerated from the source files.

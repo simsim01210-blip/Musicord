@@ -202,8 +202,7 @@ partial class Setup {
         string resources=Path.Combine(discord,"resources");
         string orig=Path.Combine(resources,"app.asar");
         ValidateStable(resources);
-        string cli=Path.Combine(pkg,"VencordInstallerCli.exe");
-        if(!SetupDependencies.Pinned(cli))throw new InvalidDataException("설치 도구의 무결성을 확인하지 못했습니다.");
+        string cli=SetupDependencies.GetInstaller(pkg);
         if(!File.Exists(Path.Combine(pkg,"dist","patcher.js"))||!File.ReadAllText(Path.Combine(pkg,"dist","renderer.js")).Contains("Musicord"))
             throw new Exception("플레이어 빌드를 확인하지 못했습니다.");
         string saved=Path.Combine(resources,"_app.asar");
@@ -255,7 +254,7 @@ partial class Setup {
             Assert(!File.Exists(Path.Combine(vc,"webbootstrap.exe")));
             Assert(Directory.GetFiles(Path.Combine(vc,"dist"),"*.map").Length==0);
             string testCli=Path.Combine(vc,"VencordInstallerCli.exe");
-            Assert(SetupDependencies.Pinned(testCli));
+            Assert(SetupDependencies.Pinned(SetupDependencies.GetInstaller(vc)));
             InstallVC(vc,vanilla,fixture);
             Assert(!File.Exists(testCli));
             Assert(File.ReadAllText(Path.Combine(resources,"_app.asar"))=="original");
@@ -343,8 +342,7 @@ partial class Setup {
             await WaitPhase(form,1.04);Report(form,46,vc?"Vencord 및 재생 바 설치 중":"재생 바 설치 중");
             if(vc){
                 await Task.Run(()=>{
-                    if(!SetupDependencies.Pinned(Path.Combine(pkg,"VencordInstallerCli.exe")))
-                        throw new InvalidDataException("Musicord 설치 파일이 손상되었습니다. 새 파일을 받아 주세요.");
+                    SetupDependencies.GetInstaller(pkg);
                     // Release Windows' lock on the original archive before updating it.
                     var live=DiscordRestart.Running(stable);
                     if(live.Length!=0){
