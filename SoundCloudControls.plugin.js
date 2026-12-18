@@ -36,13 +36,6 @@ const activityPrefs = {
     after: (store,key,select) => BdApi.Patcher.after("MusicordPrivacy",store,key,(_,args,result)=>select(result)),
     read: () => BdApi.Data.load(NAME, "showListening") === true,
     write: value => BdApi.Data.save(NAME, "showListening", value),
-    async download(){
-        if(!BdApi.Net?.fetch)return "";
-        const res=await BdApi.Net.fetch("https://api.github.com/repos/simsim01210-blip/Musicord/releases/latest",{timeout:4500,credentials:"omit",headers:{"Accept":"application/vnd.github+json"}});
-        if(!res.ok)return "";
-        const release=await res.json();
-        return release.assets?.some(asset=>asset.name==="Musicord-Setup.exe"&&asset.state==="uploaded") ? MUSICORD_DOWNLOAD_URL : "";
-    },
     sharing: () => BdApi.Webpack?.getStore?.("UserSettingsProtoStore")?.settings?.status?.showCurrentGame,
     asset: async url => {
         const w = BdApi.Webpack;
@@ -63,8 +56,7 @@ const activityPrefs = {
 };
 const STALE_AFTER = 6500;
 const MUSICORD_AD_COVER = "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1254 1254"><path fill="#000" d="M0 0h1254v1254H0z"/><path fill="#fff" d="M170 897 200 687 332 644 297 897ZM335 897 398 452 536 407 469 897ZM518 897 566 552 697 597 650 897ZM697 897 771 382 914 336 830 897ZM880 897 923 605 1068 644 1025 897Z"/></svg>');
-const MUSICORD_REPOSITORY="https://github.com/simsim01210-blip/Musicord";
-const MUSICORD_DOWNLOAD_URL=MUSICORD_REPOSITORY+"/releases/latest/download/Musicord-Setup.exe";
+const MUSICORD_DOWNLOAD_URL="https://musicord.lil0ri.com/";
 const SESSION_FILE = /^state-([a-f0-9]{32})\.json$/;
 const CATALOG_TABS = [["queue", "다음 재생"], ["playlists", "내 플레이리스트"], ["likes", "좋아요"]];
 const buttonIcons = {
@@ -285,11 +277,11 @@ function playerStyle(BDFDB) {
             opacity:1!important; filter:none!important; isolation:isolate;
             font:700 16px/20px "Noto Sans KR","Malgun Gothic",sans-serif;
             transform:translateY(0); clip-path:inset(0 0 0 0); visibility:visible;
-            transition:transform 300ms cubic-bezier(.22,.8,.25,1),clip-path 300ms cubic-bezier(.22,.8,.25,1),opacity 240ms ease-out,visibility 0ms;
+            transition:transform 420ms cubic-bezier(.22,.65,.3,1),clip-path 420ms cubic-bezier(.22,.65,.3,1),opacity 380ms ease-out,visibility 0ms;
         }
         .sc-live-lyrics.sc-paused {
-            transform:translateY(100%); clip-path:inset(0 0 100% 0); opacity:0!important;
-            visibility:hidden; transition:transform 300ms cubic-bezier(.22,.8,.25,1),clip-path 300ms cubic-bezier(.22,.8,.25,1),opacity 240ms ease-out,visibility 0ms 300ms;
+            transform:translateY(72%); clip-path:inset(0 0 72% 0); opacity:0!important;
+            visibility:hidden; transition:transform 440ms cubic-bezier(.35,.08,.3,1),clip-path 440ms cubic-bezier(.35,.08,.3,1),opacity 440ms cubic-bezier(.55,.02,.68,.95),visibility 0ms 440ms;
         }
         @media (prefers-reduced-motion:reduce) {
             .sc-live-lyrics,.sc-live-lyrics.sc-paused {transition:none!important;}
@@ -1359,6 +1351,7 @@ class PlayerLyrics {
         this.mode=0;
         this.attach=node=>{
             this.resize?.disconnect();
+            clearTimeout(this.hideTimer);
             this.node=node;this.shown=null;this.window=null;
             if(node){
                 if(window.ResizeObserver){
@@ -1475,7 +1468,6 @@ class PlayerLyrics {
         clearTimeout(this.tick);
         const el=this.node,c=this.player?.clock,d=this.data;
         if(!el)return;
-        el.classList.toggle("sc-paused",!c?.playing);
         let values=[],idx=0;
         if(c && d?.rows){
             // Compensate for whole-second samples and the line's entrance.
@@ -1505,14 +1497,25 @@ class PlayerLyrics {
             idx=this.index;values=[this.lines[idx-1],this.lines[idx],this.lines[idx+1]];
         }
         const plain=!!d?.plain;
+        el.classList.toggle("sc-paused",!c?.playing||!values.length);
         const key=JSON.stringify([values,idx,plain]);
         if(this.shown===key)return;
         this.shown=key;
         const prior=this.window;
         this.window=values.length?{values,idx,source:d}:null;
-        el.hidden=!values.length;
         el.classList.toggle("sc-plain",plain);
-        if(!values.length){el.replaceChildren();el.removeAttribute("title");return;}
+        clearTimeout(this.hideTimer);
+        if(!values.length){
+            el.removeAttribute("tabindex");
+            const clear=()=>{
+                if(this.node!==el||this.window)return;
+                el.hidden=true;el.replaceChildren();el.removeAttribute("title");
+            };
+            if(!prior||el.hidden||!this.player||window.matchMedia("(prefers-reduced-motion: reduce)").matches)clear();
+            else this.hideTimer=setTimeout(clear,460);
+            return;
+        }
+        el.hidden=false;
         if(plain)el.tabIndex=0;else el.removeAttribute("tabindex");
         el.title=plain?"시간 정보가 없어요. 방향키로 가사를 넘기세요.":d.approx?"같은 가사의 다른 버전을 참고한 예상 타이밍입니다.":"";
         const delta=prior ? idx-prior.idx : 0;
@@ -1735,16 +1738,6 @@ class ListeningActivity {
         }
         const resumed=!!this.pauseTimer;
         this.cancelPause();
-        if(!(now<this.downloadCheck)){
-            this.downloadCheck=now+15*60*1000;
-            Promise.resolve(activityPrefs.download?.()).then(url=>{
-                if(!this.redraw)return;
-                const download=url===MUSICORD_DOWNLOAD_URL?url:"";
-                if(this.downloadUrl!==download){this.downloadUrl=download;this.redraw();}
-            }).catch(()=>{});
-        }
-        const downloadUrl=this.downloadUrl||MUSICORD_REPOSITORY;
-        const downloadLabel=this.downloadUrl?"Musicord 다운로드":"Musicord GitHub";
         // The profile only needs display text and Discord's resolved artwork ID.
         const clean = v => Array.from(String(v || "").replace(/[\u0000-\u001f]/g," ").trim()).slice(0,120).join("");
         const title = clean(t.title), artist = clean(t.artist);
@@ -1752,11 +1745,11 @@ class ListeningActivity {
         const start = Math.round(state.receivedAt - Math.max(0,Number(t.position)||0)*1000);
         const covers = activityCovers(t);
         const art = covers.join("\n");
-        const key = JSON.stringify([t.service,title,artist,duration,art,downloadUrl]);
+        const key = JSON.stringify([t.service,title,artist,duration,art]);
         if (!resumed && this.last?.identity===identity && this.last.key === key &&
             (!this.last.retryAt || now < this.last.retryAt) && (!duration || Math.abs(this.last.start-start) < 3000)) return;
         const activity = {type:2, name:t.service, details:title, state:artist ? "by "+artist : t.service,
-            application_id:"0", flags:1, status_display_type:2,buttons:[downloadLabel],metadata:{button_urls:[downloadUrl]}};
+            application_id:"0", flags:1, status_display_type:2,buttons:["Musicord 다운로드"],metadata:{button_urls:[MUSICORD_DOWNLOAD_URL]}};
         if (duration > 0 && Number.isFinite(duration)) activity.timestamps = {start,end:start+Math.round(duration*1000)};
         const last = {key,start,identity};
         if (!art) return this.publish(activity,last);

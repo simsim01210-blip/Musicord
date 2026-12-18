@@ -38,7 +38,6 @@ const lyricPrefs = {
     search: (song,artist,mode,duration) => api().lyricSearch?.(song,artist,mode,duration) ?? []
 };
 const activityPrefs = {
-    download: () => api().musicordDownload?.() ?? "",
     only: value => api().musicOnly(value),
     store: () => findStore("LocalActivityStore"),
     after(store,key,select) {

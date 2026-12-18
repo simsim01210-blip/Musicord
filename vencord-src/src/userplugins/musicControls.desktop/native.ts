@@ -93,17 +93,6 @@ export async function lyricSearch(_event: unknown, song: string, artist: string,
         ({trackName,artistName,duration,plainLyrics,syncedLyrics,instrumental}));
 }
 
-export async function musicordDownload() {
-    const res=await fetch("https://api.github.com/repos/simsim01210-blip/Musicord/releases/latest",{
-        headers:{"Accept":"application/vnd.github+json","User-Agent":"Musicord/2.7.1"},
-        credentials:"omit",redirect:"error",signal:AbortSignal.timeout(4500)
-    });
-    if(!res.ok)return "";
-    const release=await res.json();
-    return Array.isArray(release.assets)&&release.assets.some(asset=>asset.name==="Musicord-Setup.exe"&&asset.state==="uploaded")
-        ? "https://github.com/simsim01210-blip/Musicord/releases/latest/download/Musicord-Setup.exe" : "";
-}
-
 export async function send(_event: unknown, session: string, command: Record<string, any>) {
     if (!/^[a-f0-9]{32}$/.test(session)) throw Error("Invalid session");
     if (!["toggle","previous","next","shuffle","repeat","mute","volume","seek","catalog","catalogClose","playItem","platform"].includes(command.action)) throw Error("Invalid command");
