@@ -352,6 +352,15 @@ function playerStyle(UI) {
             color:#fff!important; background:transparent!important; text-align:center;
             opacity:1!important; filter:none!important; isolation:isolate;
             font:700 16px/20px "Noto Sans KR","Malgun Gothic",sans-serif;
+            transform:translateY(0); clip-path:inset(0 0 0 0); visibility:visible;
+            transition:transform 300ms cubic-bezier(.22,.8,.25,1),clip-path 300ms cubic-bezier(.22,.8,.25,1),opacity 240ms ease-out,visibility 0ms;
+        }
+        .sc-live-lyrics.sc-paused {
+            transform:translateY(100%); clip-path:inset(0 0 100% 0); opacity:0!important;
+            visibility:hidden; transition:transform 300ms cubic-bezier(.22,.8,.25,1),clip-path 300ms cubic-bezier(.22,.8,.25,1),opacity 240ms ease-out,visibility 0ms 300ms;
+        }
+        @media (prefers-reduced-motion:reduce) {
+            .sc-live-lyrics,.sc-live-lyrics.sc-paused {transition:none!important;}
         }
         .sc-live-lyrics::before {
             content:""; position:absolute; inset:3px 5px; z-index:0;
@@ -1519,6 +1528,7 @@ class PlayerLyrics {
         clearTimeout(this.tick);
         const el=this.node,c=this.player?.clock,d=this.data;
         if(!el)return;
+        el.classList.toggle("sc-paused",!c?.playing);
         let values=[],idx=0;
         if(c && d?.rows){
             // Compensate for whole-second samples and the line's entrance.
@@ -1562,7 +1572,7 @@ class PlayerLyrics {
         const step=prior && (prior.source===d && Math.abs(delta)===1 ? delta :
             values[1] && values[1]===prior.values[2] ? 1 :
             values[1] && values[1]===prior.values[0] ? -1 : 0);
-        const moving=!!step && !window.matchMedia("(prefers-reduced-motion: reduce)").matches && !!el.animate;
+        const moving=!!c?.playing && !!step && !window.matchMedia("(prefers-reduced-motion: reduce)").matches && !!el.animate;
         const previous=new Map();
         if(moving){
             const bounds=el.getBoundingClientRect();
