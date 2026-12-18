@@ -134,7 +134,7 @@ async function readPage(kind,more){
  if(more)await wait(350);
  let items=publicRows(kind);
  if(!more && items.length && items.length<20){
-  await wait(420);
+  await wait(kind==="search"?140:420);
   const loaded=publicRows(kind);
   if(loaded.length>items.length)items=loaded;
  }
@@ -152,7 +152,7 @@ let serial=0;
 function lookup(msg){
  const path=msg.kind==="search"?"/search/"+encodeURIComponent(msg.query)+"/tracks":msg.kind==="likes"?"/collection/tracks":msg.kind==="playlists"?"/collection/playlists":linkFor(msg.playlistKey||db.get(msg.collection)?.key,true).slice(root.length);
  if(!path)return Promise.resolve({error:"플레이리스트를 다시 선택해 주세요."});
- const req={type:"music-library",kind:msg.kind,path,more:msg.more===true,id:++serial};
+ const req={type:"music-library",kind:msg.kind,path,more:msg.more===true,id:++serial,request:msg.request};
 
  return new Promise(resolve=>{
   const timer=setTimeout(()=>{pending.delete(req.id);resolve(null)},12000);

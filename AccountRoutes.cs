@@ -129,7 +129,7 @@ sealed partial class AccountPlayer {
     int spotifyReadId=-1;
     async Task MusicLibrary(string origin,Dictionary<string,object> msg){
         string path=msg["path"] as string;
-        if(origin!=Origins[1]||running==null||!Equals(running["action"],"catalog")||!Equals(running["kind"],msg["kind"]))return;
+        if(origin!=Origins[1]||running==null||!Equals(running["action"],"catalog")||!Equals(running["kind"],msg["kind"])||!Equals(running["request"],msg["request"]))return;
         if(Equals(running["kind"],"search")){
             string query=((string)running["query"]).Trim();
             if(query=="."||query==".."){CatalogError(running["request"],"검색어를 확인해 주세요.");return;}
@@ -142,11 +142,11 @@ sealed partial class AccountPlayer {
         if(origin+path!=musicPage||refresh||!Allowed(library.CoreWebView2.Source)){
             musicPage=origin+path;library.CoreWebView2.Navigate(musicPage);
         }
-        for(int n=0;n<25&&!IsDisposed&&ticket==lookupGeneration;n++){
-            await Task.Delay(390);
+        for(int n=0;n<30&&!IsDisposed&&ticket==lookupGeneration;n++){
+            await Task.Delay(n<12?150:390);
             if(!Live||ticket!=lookupGeneration)return;
             if(library.CoreWebView2.Source.StartsWith(origin+"/"))
-                Send(library,json.Serialize(new{type="music-read",id=id,path=path,kind=msg["kind"],more=Equals(msg["more"],true),final=n>=17}));
+                Send(library,json.Serialize(new{type="music-read",id=id,path=path,kind=msg["kind"],more=Equals(msg["more"],true),final=n>=24}));
         }
         if(Live&&ticket==lookupGeneration){
             spotifyReadId=-1;musicPage="";

@@ -481,23 +481,52 @@ sealed partial class AccountPlayer : LoginFrame {
     readonly Dictionary<string,DateTime> ages=new Dictionary<string,DateTime>();
     Dictionary<string,object> running;
     int warmId;
+    static bool BackgroundRequest(Dictionary<string,object> c){return ((string)c["request"]).StartsWith("0-");}
+    static bool IsSearch(Dictionary<string,object> c){return Equals(c["action"],"catalog")&&Equals(c["kind"],"search");}
+    static string CacheKey(Dictionary<string,object> c){
+        if(!Equals(c["action"],"catalog"))return null;
+        string kind=(string)c["kind"];
+        if(kind=="search")return "search:"+((string)c["query"]).Trim();
+        return kind=="likes"||kind=="playlists"?kind:null;
+    }
+    void Supersede(Dictionary<string,object> c){
+        if(!BackgroundRequest(c))Bridge.Receive(json.Serialize(new{type="catalog",request=c["request"],status="error",message="새 검색으로 변경했어요."}));
+    }
     bool ReplyCached(Dictionary<string,object> c){
         if(!Equals(c["action"],"catalog")||c.ContainsKey("refresh")||Equals(c["more"],true))return false;
-        string kind=(string)c["kind"];
+        string key=CacheKey(c);
         Dictionary<string,object> saved;
-        if(!cache.TryGetValue(kind,out saved)||DateTime.UtcNow-ages[kind]>=TimeSpan.FromSeconds(45))return false;
-        if(running!=null&&Equals(running["kind"],kind))return false;
-        if(requests.Any(x=>Equals(x["kind"],kind)&&(x.ContainsKey("refresh")||Equals(x["more"],true))))return false;
+        if(key==null||!cache.TryGetValue(key,out saved)||DateTime.UtcNow-ages[key]>=TimeSpan.FromSeconds(45))return false;
+        if(running!=null&&Equals(running["kind"],c["kind"]))return false;
+        if(requests.Any(x=>CacheKey(x)==key&&(x.ContainsKey("refresh")||Equals(x["more"],true))))return false;
+        if(IsSearch(c)&&saved.ContainsKey("more")&&Equals(saved["more"],true)){
+            string query=Uri.EscapeDataString((string)c["query"]);
+            if(index==1&&musicPage!=Origin+"/search/"+query+"/tracks"||index==2&&ytPage!="/search?q="+query)return false;
+        }
         var hit=new Dictionary<string,object>(saved);hit["request"]=c["request"];
         Bridge.Receive(json.Serialize(hit));return true;
     }
     void Enqueue(Dictionary<string,object> cmd){
         if(ReplyCached(cmd))return;
+        bool user=!BackgroundRequest(cmd),search=IsSearch(cmd);
+        if(user&&index!=0&&running!=null&&Equals(running["action"],"catalog")&&
+            (search&&IsSearch(running)||BackgroundRequest(running)&&!Equals(running["kind"],cmd["kind"]))){
+            Supersede(running);running=null;lookupGeneration++;spotifyReadId=-1;
+        }
+        if(search&&user){
+            var older=requests.ToArray();requests.Clear();
+            foreach(var entry in older){if(IsSearch(entry))Supersede(entry);else requests.Enqueue(entry);}
+        }
         if(requests.Count>30)return;
         if(Equals(cmd["action"],"playItem")){
             var older=requests.ToArray();requests.Clear();
             requests.Enqueue(cmd);
             foreach(var entry in older)requests.Enqueue(entry);
+        }else if(user){
+            var older=requests.ToArray();requests.Clear();
+            foreach(var entry in older.Where(x=>!BackgroundRequest(x)))requests.Enqueue(entry);
+            requests.Enqueue(cmd);
+            foreach(var entry in older.Where(BackgroundRequest))requests.Enqueue(entry);
         }else requests.Enqueue(cmd);
         Pump();
     }
@@ -540,10 +569,15 @@ sealed partial class AccountPlayer : LoginFrame {
         }
         if(type!="catalog"||running==null||!Equals(running["request"],msg["request"]))return;
         var request=running;running=null;
-        string key=(string)request["kind"];
-        if((key=="likes"||key=="playlists")&&Equals(msg["status"],"ready")){
-            if(!Equals(request["more"],true)){cache[key]=msg;ages[key]=DateTime.UtcNow;}
-            else cache.Remove(key);
+        string key=CacheKey(request);
+        if(key!=null&&Equals(msg["status"],"ready")){
+            if(!Equals(request["more"],true)){
+                cache[key]=msg;ages[key]=DateTime.UtcNow;
+                if(cache.Count>14){
+                    string oldest=ages.Where(x=>x.Key.StartsWith("search:")).OrderBy(x=>x.Value).Select(x=>x.Key).FirstOrDefault();
+                    if(oldest!=null){cache.Remove(oldest);ages.Remove(oldest);}
+                }
+            }else{cache.Remove(key);ages.Remove(key);}
         }
         if(!((string)request["request"]).StartsWith("0-"))Bridge.Receive(json.Serialize(msg));
 #if TEST

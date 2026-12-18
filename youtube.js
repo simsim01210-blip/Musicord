@@ -96,7 +96,7 @@ async function read(m){
     if(m.more&&scrolled!==m.request){scrolled=m.request;window.scrollTo(0,document.documentElement.scrollHeight);await wait(790)}
     let rows=collect(m.kind);
     if(!m.more&&rows.length>0&&!m.final){
-        await wait(m.kind==="search"?580:240);
+        await wait(m.kind==="search"?180:240);
         const settled=collect(m.kind);
         if(settled.length>=rows.length)rows=settled;
     }

@@ -72,16 +72,36 @@ export async function lyricMode(_event: unknown, value?: number) {
     return stored==="0"?0:stored==="1"?1:2;
 }
 
-export async function lyricSearch(_event: unknown, song: string, artist: string) {
+export async function lyricSearch(_event: unknown, song: string, artist: string, mode="structured", duration=0) {
     if (!song || !artist || typeof song!=="string" || typeof artist!=="string" || song.length>180 || artist.length>140) return [];
+    if (!["structured","signature","keywords"].includes(mode)) return [];
     const query = new URLSearchParams({track_name:song, artist_name:artist});
-    const res = await fetch("https://lrclib.net/api/search?"+query,{
+    if(mode==="signature"){
+        if(!Number.isFinite(duration)||duration<=0||duration>3600)return [];
+        query.set("duration",String(Math.round(duration)));
+    }
+    if(mode==="keywords")query.set("q",`${song} ${artist}`);
+    const endpoint=mode==="signature"?"get":"search";
+    const res = await fetch("https://lrclib.net/api/"+endpoint+"?"+query,{
         headers:{"User-Agent":"Musicord/2.7.1"}, credentials:"omit", redirect:"error", signal:AbortSignal.timeout(6500)
     });
+    if(res.status===429)throw Error("LRCLIB rate limit");
     if (!res.ok || Number(res.headers.get("content-length"))>3000000) return [];
-    const rows = await res.json();
-    return Array.isArray(rows) ? rows.slice(0,20).map(({trackName,artistName,duration,plainLyrics,syncedLyrics}) =>
-        ({trackName,artistName,duration,plainLyrics,syncedLyrics})) : [];
+    const data = await res.json();
+    const rows=Array.isArray(data)?data:mode==="signature"&&data?[data]:[];
+    return rows.slice(0,20).map(({trackName,artistName,duration,plainLyrics,syncedLyrics,instrumental}) =>
+        ({trackName,artistName,duration,plainLyrics,syncedLyrics,instrumental}));
+}
+
+export async function musicordDownload() {
+    const res=await fetch("https://api.github.com/repos/simsim01210-blip/Musicord/releases/latest",{
+        headers:{"Accept":"application/vnd.github+json","User-Agent":"Musicord/2.7.1"},
+        credentials:"omit",redirect:"error",signal:AbortSignal.timeout(4500)
+    });
+    if(!res.ok)return "";
+    const release=await res.json();
+    return Array.isArray(release.assets)&&release.assets.some(asset=>asset.name==="Musicord-Setup.exe"&&asset.state==="uploaded")
+        ? "https://github.com/simsim01210-blip/Musicord/releases/latest/download/Musicord-Setup.exe" : "";
 }
 
 export async function send(_event: unknown, session: string, command: Record<string, any>) {

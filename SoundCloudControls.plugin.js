@@ -16,12 +16,18 @@ const NAME = "Musicord";
 const VERSION = "2.7.1";
 const lyricPrefs = {
     mode: value => value===undefined ? BdApi.Data.load(NAME,"lyrics") : BdApi.Data.save(NAME,"lyrics",value),
-    async search(song,artist) {
+    async search(song,artist,mode="structured",duration=0) {
         if (!BdApi.Net?.fetch) return [];
         const query = new URLSearchParams({track_name:song,artist_name:artist});
-        const res = await BdApi.Net.fetch("https://lrclib.net/api/search?"+query,
+        if(mode==="signature")query.set("duration",String(Math.round(duration)));
+        if(mode==="keywords")query.set("q",`${song} ${artist}`);
+        const endpoint=mode==="signature"?"get":"search";
+        const res = await BdApi.Net.fetch("https://lrclib.net/api/"+endpoint+"?"+query,
             {timeout:6500,redirect:"error",credentials:"omit",headers:{"User-Agent":"Musicord/2.7.1"}});
-        return res.ok ? res.json() : [];
+        if(res.status===429)throw Error("LRCLIB rate limit");
+        if(!res.ok)return [];
+        const data=await res.json();
+        return Array.isArray(data)?data:mode==="signature"&&data?[data]:[];
     }
 };
 const activityPrefs = {
@@ -30,6 +36,13 @@ const activityPrefs = {
     after: (store,key,select) => BdApi.Patcher.after("MusicordPrivacy",store,key,(_,args,result)=>select(result)),
     read: () => BdApi.Data.load(NAME, "showListening") === true,
     write: value => BdApi.Data.save(NAME, "showListening", value),
+    async download(){
+        if(!BdApi.Net?.fetch)return "";
+        const res=await BdApi.Net.fetch("https://api.github.com/repos/simsim01210-blip/Musicord/releases/latest",{timeout:4500,credentials:"omit",headers:{"Accept":"application/vnd.github+json"}});
+        if(!res.ok)return "";
+        const release=await res.json();
+        return release.assets?.some(asset=>asset.name==="Musicord-Setup.exe"&&asset.state==="uploaded") ? MUSICORD_DOWNLOAD_URL : "";
+    },
     sharing: () => BdApi.Webpack?.getStore?.("UserSettingsProtoStore")?.settings?.status?.showCurrentGame,
     asset: async url => {
         const w = BdApi.Webpack;
@@ -49,6 +62,8 @@ const activityPrefs = {
     }
 };
 const STALE_AFTER = 6500;
+const MUSICORD_REPOSITORY="https://github.com/simsim01210-blip/Musicord";
+const MUSICORD_DOWNLOAD_URL=MUSICORD_REPOSITORY+"/releases/latest/download/Musicord-Setup.exe";
 const SESSION_FILE = /^state-([a-f0-9]{32})\.json$/;
 const CATALOG_TABS = [["queue", "다음 재생"], ["playlists", "내 플레이리스트"], ["likes", "좋아요"]];
 const buttonIcons = {
@@ -1185,14 +1200,28 @@ function lyricData(source) {
     return null;
 }
 
+function normalizeLyricText(value) {
+    return String(value||"").normalize("NFKD").toLowerCase().replace(/[^\p{L}\p{N}]/gu,"");
+}
+function lyricTitle(value) {
+    return String(value||"").normalize("NFKC")
+        .replace(/\s*[\[(](?:official\b|lyrics?\b|audio\b|music video\b|m\/?v\b|가사|feat\.? |ft\.? |featuring |뮤직비디오|official visualizer)[^\])]*[\])]/gi,"")
+        .replace(/\s+(?:[-–—]\s*)?(?:official (?:music )?video|official audio|lyric video|official lyrics|뮤직비디오|가사 영상)$/i,"")
+        .replace(/\s+(?:feat\.?|ft\.?|featuring)\s+.+$/i,"").trim();
+}
+function lyricArtist(value) {
+    return String(value||"").normalize("NFKC").replace(/\s+-\s+Topic$/i,"").replace(/VEVO$/i,"").trim();
+}
 function lyricQuery(t) {
-    let song=String(t.title||"").normalize("NFKC").replace(/\s*[\[(](?:official\b|lyrics?\b|audio\b|music video\b|가사|feat\.? |ft\.? |뮤직비디오)[^\])]*[\])]/gi,"").trim();
-    let artist=String(t.artist||"").replace(/ - Topic$/i,"").split(/, | feat\.? | ft\.? /i)[0].trim();
+    let song=lyricTitle(t.title),artist=lyricArtist(t.artist), alternate;
     const split=/^(.{1,85}?)\s+[-–—]\s+(.+)$/.exec(song);
-    if(split && (t.service==="YouTube Music" || split[1].toLowerCase()===artist.toLowerCase())){
-        artist=split[1].trim();song=split[2].trim();
+    if(split && artistMatch(split[1],artist))song=split[2].trim();
+    else if(split && ["SoundCloud","YouTube Music"].includes(t.service) && !/^(?:live|remaster|remix|acoustic|sped\s+up|slowed|instrumental|version|edit|ver\.?)(?:\b|$)/i.test(split[2])){
+        // The uploader's name may differ from the artist included in a video title.
+        alternate={song:split[2].trim().slice(0,180),artist:split[1].trim().slice(0,140)};
     }
-    return {song:song.slice(0,180),artist:artist.slice(0,140)};
+    if(!artist && alternate)return alternate;
+    return {song:song.slice(0,180),artist:artist.slice(0,140),...(alternate?{alternate}:{})};
 }
 
 // A localized release and its international listing may have different names.
@@ -1202,47 +1231,100 @@ const lyricArtists=new Map([
     ["블랙핑크","BLACKPINK"],["뉴진스","NewJeans"],["트와이스","TWICE"],
     ["에스파","aespa"],["태연","TAEYEON"],["레드벨벳","Red Velvet"]
 ]);
+function artistKeys(value) {
+    const name=lyricArtist(value);
+    const keys=new Set([name,...name.split(/\s+(?:feat\.?|ft\.?|featuring|with|x|&|\+)\s+|[,;]\s*/i)].map(normalizeLyricText).filter(Boolean));
+    for(const [local,international] of lyricArtists){
+        const a=normalizeLyricText(local),b=normalizeLyricText(international);
+        if(keys.has(a)||keys.has(b)){keys.add(a);keys.add(b);}
+    }
+    return keys;
+}
+function artistMatch(actual,expected) {
+    const names=artistKeys(actual);
+    return [...artistKeys(expected)].some(name=>names.has(name));
+}
+function lyricBaseTitle(value) {
+    return lyricTitle(value).replace(/\s*(?:[-–—]\s*|[\[(])(?:\d{4}\s+)?remaster(?:ed)?(?:\s+\d{4})?[\])]?\s*$/i,"").trim();
+}
+function lyricRecordingTitle(value) {
+    return normalizeLyricText(lyricBaseTitle(value));
+}
 function lyricAlternates(q) {
     const artist=lyricArtists.get(q.artist) || q.artist;
-    const name=q.song.replace(/\s*[\[(]([^()\[\]]+)[\])]\s*$/,"").trim();
-    const english=q.song.match(/[\[(]([A-Za-z][^()\[\]]*)[\])]/)?.[1];
     const queries=[];
     if (q.artist==="뽀로로" && /^바나나\s*차차$/.test(q.song))
         queries.push({song:"Banana Chacha",artist,korean:true});
-    if (english) queries.push({song:english,artist});
-    if (name && (name!==q.song||artist!==q.artist)) queries.push({song:name,artist});
-    return queries.slice(0,2);
-}
-async function findLyrics(q,duration,active) {
-    for (const query of [q,...lyricAlternates(q)]) {
-        if (!active()) break;
-        let rows;
-        try {rows=await lyricPrefs.search(query.song,query.artist);}catch{continue;}
-        const data=matchLyrics(rows,query,duration);
-        if(data)return data;
+    if(q.alternate)queries.push(q.alternate);
+    const localized=q.song.match(/^(.+?)\s*[\[(]([A-Za-z][^()\[\]]*)[\])]\s*$/);
+    if(localized && /[가-힣]/.test(localized[1]) && !/\b(?:live|remix|version|ver\.?|remaster|acoustic|sped|slowed|edit|instrumental|cover)\b/i.test(localized[2])){
+        queries.push({song:localized[2].trim(),artist});
     }
-    return null;
+    const base=lyricBaseTitle(q.song);
+    if(base!==q.song)queries.push({song:base,artist});
+    if(artist!==q.artist)queries.push({song:q.song,artist});
+    const first=q.artist.split(/\s+(?:feat\.?|ft\.?|featuring|with|x|&|\+)\s+|,\s+/i)[0].trim();
+    if(first!==q.artist && first)queries.push({song:q.song,artist:first});
+    const unique=new Set([JSON.stringify([q.song,q.artist])]);
+    return queries.filter(query=>{
+        const key=JSON.stringify([query.song,query.artist]);
+        if(!query.song||!query.artist||unique.has(key))return false;
+        unique.add(key);return true;
+    });
+}
+async function findLyrics(q,duration,active,onPlain=()=>{}) {
+    let plain=null,limited=false;
+    const lookup=async(query,mode)=>{
+        if(!active()||limited)return null;
+        try{return matchLyrics(await lyricPrefs.search(query.song,query.artist,mode,duration),query,duration);}
+        catch(error){if(String(error).includes("rate limit"))limited=true;return null;}
+    };
+    const primary=lookup(q,"structured");
+    const timeout={};
+    let timer;
+    const first=await Promise.race([primary,new Promise(resolve=>{timer=setTimeout(()=>resolve(timeout),400);})]);
+    clearTimeout(timer);
+    if(first?.rows)return first;
+    if(first?.plain){plain=first;if(active())onPlain(plain);}
+    if(!active()||limited)return plain;
+    const alternatives=lyricAlternates(q);
+    const alternate=alternatives[0]||q;
+    const attempts=[...alternatives.slice(0,1).map(query=>[query,"structured"]),[alternate,"signature"],[alternate,"keywords"]];
+    const pending=new Map();
+    if(first===timeout)pending.set(-1,primary.then(data=>({id:-1,data})));
+    for(const [index,[query,mode]] of attempts.entries())pending.set(index,lookup(query,mode).then(data=>({id:index,data})));
+    while(pending.size && active()){
+        const {id,data}=await Promise.race(pending.values());
+        pending.delete(id);
+        if(data?.rows)return data;
+        if(data?.plain&&!plain){plain=data;if(active())onPlain(data);}
+    }
+    return plain;
 }
 function matchLyrics(hits,query,duration) {
     if(!Array.isArray(hits))return null;
-    const norm=s=>String(s||"").normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]/gu,"");
-    const title=norm(query.song),artist=norm(query.artist);
+    const title=lyricRecordingTitle(query.song),artist=normalizeLyricText(query.artist);
     let best=null,score=Infinity;
     const variants=[];
     for(const row of hits.slice(0,20)){
         if(!row || row.instrumental || !title || !artist)continue;
         const delta=Math.abs(Number(row.duration)-duration);
-        const names=String(row.artistName||"").split(/[,;&]| feat\.? | ft\.? /i);
-        if (!Number.isFinite(delta)||delta>7 || ![norm(row.artistName),...names.map(norm)].includes(artist))continue;
-        const exact=norm(row.trackName)===title || norm(lyricQuery({title:row.trackName}).song)===title;
-        const version=norm(String(row.trackName).replace(/\s*[\[(][^\])]*(?:ver\.?|version)[^\])]*[\])]/gi,""));
+        if (!artistMatch(row.artistName,query.artist))continue;
+        const exact=lyricRecordingTitle(row.trackName)===title;
+        const version=lyricRecordingTitle(String(row.trackName).replace(/\s*[\[(][^\])]*(?:ver\.?|version)[^\])]*[\])]/gi,""));
         if(!exact && (!query.korean || version!==title))continue;
-        const data=lyricData({lrc:row.syncedLyrics,plain:row.plainLyrics});
+        let data=lyricData({lrc:row.syncedLyrics,plain:row.plainLyrics});
         if(!data)continue;
+        if(!Number.isFinite(delta)||delta>7){
+            if(!exact || Number.isFinite(delta)&&delta>Math.min(22,Math.max(10,duration*.10)))continue;
+            const text=row.plainLyrics||data.rows?.map(cue=>cue.text).filter(Boolean).join("\n");
+            data=lyricData({plain:text});
+            if(!data)continue;
+        }
         const body=data.plain||data.rows.map(r=>r.text).join(" ");
         if(query.korean && !/[가-힣]/.test(body))continue;
         if(!exact) {variants.push({row,data,delta});continue;}
-        const cost=delta+(data.rows?0:8);
+        const cost=(Number.isFinite(delta)?delta:24)+(data.rows?0:30);
         if(cost<score){best=data;score=cost;}
     }
     if(best || !query.korean)return best;
@@ -1337,13 +1419,16 @@ class PlayerLyrics {
                     const job=this.pending={};
                     this.lookup=setTimeout(async()=>{
                         if(this.pending!==job)return;
-                        const data=await findLyrics(q,t.duration,()=>this.pending===job).catch(()=>null);
+                        const data=await findLyrics(q,t.duration,()=>this.pending===job,plain=>{
+                            if(this.pending!==job)return;
+                            this.data=plain;this.draw();
+                        }).catch(()=>null);
                         if(this.pending!==job)return;
                         this.pending=null;
-                        if(this.cache.size>=40)this.cache.delete(this.cache.keys().next().value);
-                        this.cache.set(id,{data,until:Date.now()+(data?3600000:120000)});
+                        if(this.cache.size>=80)this.cache.delete(this.cache.keys().next().value);
+                        this.cache.set(id,{data,until:Date.now()+(data?7200000:120000)});
                         this.data=data;this.draw();
-                    },700);
+                    },150);
                 }
             }
         }
@@ -1639,6 +1724,16 @@ class ListeningActivity {
         }
         const resumed=!!this.pauseTimer;
         this.cancelPause();
+        if(!(now<this.downloadCheck)){
+            this.downloadCheck=now+15*60*1000;
+            Promise.resolve(activityPrefs.download?.()).then(url=>{
+                if(!this.redraw)return;
+                const download=url===MUSICORD_DOWNLOAD_URL?url:"";
+                if(this.downloadUrl!==download){this.downloadUrl=download;this.redraw();}
+            }).catch(()=>{});
+        }
+        const downloadUrl=this.downloadUrl||MUSICORD_REPOSITORY;
+        const downloadLabel=this.downloadUrl?"Musicord 다운로드":"Musicord GitHub";
         // The profile only needs display text and Discord's resolved artwork ID.
         const clean = v => Array.from(String(v || "").replace(/[\u0000-\u001f]/g," ").trim()).slice(0,120).join("");
         const title = clean(t.title), artist = clean(t.artist);
@@ -1646,11 +1741,11 @@ class ListeningActivity {
         const start = Math.round(state.receivedAt - Math.max(0,Number(t.position)||0)*1000);
         const covers = activityCovers(t);
         const art = covers.join("\n");
-        const key = JSON.stringify([t.service,title,artist,duration,art]);
+        const key = JSON.stringify([t.service,title,artist,duration,art,downloadUrl]);
         if (!resumed && this.last?.identity===identity && this.last.key === key &&
             (!this.last.retryAt || now < this.last.retryAt) && (!duration || Math.abs(this.last.start-start) < 3000)) return;
         const activity = {type:2, name:t.service, details:title, state:artist ? "by "+artist : t.service,
-            application_id:"0", flags:1, status_display_type:2};
+            application_id:"0", flags:1, status_display_type:2,buttons:[downloadLabel],metadata:{button_urls:[downloadUrl]}};
         if (duration > 0 && Number.isFinite(duration)) activity.timestamps = {start,end:start+Math.round(duration*1000)};
         const last = {key,start,identity};
         if (!art) return this.publish(activity,last);
@@ -1782,6 +1877,8 @@ function SoundCloudCatalogMenu({player, available, session}) {
     const serial = useRef(0);
     const active = useRef(true);
     const input = useRef(null);
+    const searchTimer = useRef(null);
+    const searchRun = useRef(null);
     const kind = tab === "playlists" && playlist ? "playlist" : tab;
     const collection = playlist?.id;
     const searching = searchable && kind === "search";
@@ -1789,15 +1886,19 @@ function SoundCloudCatalogMenu({player, available, session}) {
 
 
     async function load(more, refresh=false) {
+        const searchValue=query.trim();
+        if(searching && !more && searchRun.current?.request===serial.current && searchRun.current.query===searchValue)return;
         const request = ++serial.current;
-        if(searching&&!query.trim()){setResult(null);setLoading(false);return;}
+        if(searching&&!searchValue){setResult(null);setLoading(false);return;}
+        if(searching&&!more)searchRun.current={request,query:searchValue};
         if(account&&kind==="queue"&&player.current.track.idle){setResult({status:"error",message:"곡을 선택하면 다음 재생 목록이 표시돼요."});setLoading(false);return;}
         setLoading(true);
         setNotice("");
         if (!more) {
             setResult(null);
         }
-        const response = await player.requestCatalog("catalog", {kind, collection, more, refresh,...(searching?{query:query.trim()}:{})});
+        const response = await player.requestCatalog("catalog", {kind, collection, more, refresh,...(searching?{query:searchValue}:{})});
+        if(searchRun.current?.request===request)searchRun.current=null;
         if (!active.current || serial.current !== request) return;
         if (more && response.status === "ready") {
             const combined = {...response, rows: [...(result?.rows || []), ...(response.rows || [])]};
@@ -1814,18 +1915,29 @@ function SoundCloudCatalogMenu({player, available, session}) {
     useEffect(() => {
         active.current = true;
         input.current?.focus({preventScroll: true});
-        return () => { active.current = false; };
+        return () => { active.current = false; clearTimeout(searchTimer.current); };
     }, []);
 
     useEffect(() => {
         if (available) {if(searching){
             if(pending && query===pending.query){
                 player.videoSearch=null;
-                void load(false,true);
+                void load(false);
             }else{setLoading(false);setResult(null);}
         }else void load(false);}
         return () => { serial.current++; };
     }, [kind, collection, available, session, queueTrack]);
+
+    function searchNow(){
+        clearTimeout(searchTimer.current);
+        searchTimer.current=null;
+        void load(false);
+    }
+    useEffect(()=>{
+        if(!searching||!available||!query.trim()||pending&&query===pending.query)return;
+        searchTimer.current=setTimeout(searchNow,280);
+        return ()=>clearTimeout(searchTimer.current);
+    },[searching,available,session,query]);
 
     function selectTab(next) {
         if (next === tab && !playlist) return;
@@ -1927,7 +2039,7 @@ function SoundCloudCatalogMenu({player, available, session}) {
         h("button",{className:"sc-source-back",type:"button",onClick:()=>setChoosing(true)},"다른 플랫폼 선택"));
 
 
-    const empty = searching&&!result&&!loading?"곡명이나 아티스트를 입력하고 Enter를 누르세요.":loading ? service+" 목록을 불러오는 중…"
+    const empty = searching&&!result&&!loading?"곡명이나 아티스트를 입력하세요.":loading ? service+" 목록을 불러오는 중…"
             : result?.status === "error" ? result.message
                 : searching || tokens.length ? "검색 결과가 없어요." : "이 목록에 표시할 곡이 없어요.";
 
@@ -1947,16 +2059,16 @@ function SoundCloudCatalogMenu({player, available, session}) {
                 className: "sc-catalog-search", type: "search", ref: input, value: query, maxLength:searching?120:undefined,
                 "aria-label": searching ? service+" 검색" : kind === "playlists" ? "플레이리스트 검색" : "곡 제목 또는 아티스트 검색",
                 placeholder: searching ? service+" 검색" : kind === "playlists" ? "플레이리스트 검색" : "곡 제목 또는 아티스트 검색",
-                onChange: event => {setQuery(event.target.value);if(searching){serial.current++;setResult(null);setNotice("");setLoading(false);}},
+                onChange: event => {setQuery(event.target.value);if(searching){serial.current++;setResult(null);setNotice("");setLoading(!!event.target.value.trim());}},
                 onKeyDown: event => {
                     if(event.nativeEvent.isComposing || event.keyCode===229)return;
-                    if(searching&&event.key==="Enter"){event.preventDefault();if(!playing&&!loading&&query.trim())void load(false,true);return;}
+                    if(searching&&event.key==="Enter"){event.preventDefault();if(!playing&&query.trim())searchNow();return;}
                     if (event.key === "Enter" && !event.nativeEvent.isComposing && rows.length && !playing) {
                         event.preventDefault();
                         void selectRow(rows[0]);
                     }
                 }
-            }),h("button",{type:"button","aria-label":searching?service+" 검색 실행":"목록 새로고침",title:searching?"검색":"목록 새로고침",disabled:loading||playing||(searching&&!query.trim()),onClick:()=>void load(false,true)},
+            }),h("button",{type:"button","aria-label":searching?service+" 검색 실행":"목록 새로고침",title:searching?"검색":"목록 새로고침",disabled:playing||(!searching&&loading)||(searching&&!query.trim()),onClick:()=>searching?searchNow():void load(false,true)},
                 h("svg",{width:16,height:16,viewBox:"0 0 24 24",fill:"none",stroke:"currentColor",strokeWidth:2,strokeLinecap:"round",strokeLinejoin:"round","aria-hidden":true},h("path",{d:searching?"M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0M15 15l6 6":"M20 4v6h-6m6 0a8.5 8.5 0 1 0 0 5"})))),
         h("div", {key: kind + ":" + (collection || ""), className: "sc-catalog-rows", role: "tabpanel", "aria-busy": loading && available},
             rows.length ? rows.map(row => h("button", {
