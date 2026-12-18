@@ -896,13 +896,17 @@ function updateClock(previous, state, now, wallTime) {
 
     const age = playing ? Math.max(0, wallTime - receivedAt) / 1000 : 0;
     const sample = Math.max(0, Number(track.position) || 0);
+    const sameSample = sameTrack && previous.sample === sample && previous.playing === playing;
+    const sampleSince = sameSample ? previous.sampleSince : now;
     const reported = Math.min(duration, sample + age);
     const precise = track.positionPrecise === true || track.service === "YouTube Music";
     let position = reported;
     let rate = 1;
     if (sameTrack && precise && playing) {
         const expected = positionAt(previous, now);
-        if (Math.abs(reported-expected)<.12)position=expected;
+        // A lyric mutation can arrive before the progress input updates.
+        // Keep interpolation through repeated samples during that short interval.
+        if (sameSample && now-sampleSince<1250 || Math.abs(reported-expected)<.12)position=expected;
     } else if (sameTrack && !precise && (playing || Number.isInteger(sample))) {
         const expected = positionAt(previous, now);
         const difference = reported - expected;
@@ -914,7 +918,7 @@ function updateClock(previous, state, now, wallTime) {
             if (playing) rate += Math.max(-.08, Math.min(.08, (reported-position) * .15));
         }
     }
-    return {identity, duration, receivedAt, playing, position, rate, at: now};
+    return {identity, duration, receivedAt, playing, position, rate, at: now, sample, sampleSince};
 }
 
 function idleState() {
