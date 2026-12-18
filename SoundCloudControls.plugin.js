@@ -295,6 +295,7 @@ function playerStyle(BDFDB) {
         }
         .sc-live-lyrics .sc-line[data-slot="-1"] {transform:translateY(calc(-50% - 32px))}
         .sc-live-lyrics .sc-line[data-slot="1"] {transform:translateY(calc(-50% + 32px))}
+        .sc-live-lyrics .sc-line[data-slot="0"]:not([aria-hidden]) {z-index:2}
         .sc-live-lyrics.sc-plain:focus-visible {outline:1px solid #fff6;outline-offset:-2px}
         .soundcloud-controls .sc-cover-button {
             cursor: pointer;
@@ -1366,6 +1367,7 @@ class PlayerLyrics {
         ctx.letterSpacing=".5px";
         ctx.wordSpacing="1px";
         for(const line of el.children){
+            if(line.hasAttribute("aria-hidden"))continue;
             const natural=ctx.measureText(line.textContent).width;
             // Keep the spacing when changing the font size. Let long lines wrap.
             const spacing=Array.from(line.textContent).length*.5+(line.textContent.match(/ /g)||[]).length;
@@ -1422,31 +1424,55 @@ class PlayerLyrics {
             values[1] && values[1]===prior.values[2] ? 1 :
             values[1] && values[1]===prior.values[0] ? -1 : 0);
         const moving=!!step && !window.matchMedia("(prefers-reduced-motion: reduce)").matches && !!el.animate;
-        const frame=slot=>({
-            transform:"translateY(calc(-50% + "+(slot*32)+"px))",
-            opacity:slot===0 ? 1 : Math.abs(slot)===1 ? .62 : 0,
-            filter:slot===0 ? "blur(0px)" : "blur(.28px)",
-            fontSize:slot===0?"var(--sc-current-size,16px)":"13px",
-            fontWeight:slot===0?700:500
-        });
+        const previous=new Map();
+        if(moving){
+            const bounds=el.getBoundingClientRect();
+            const center=bounds.top+bounds.height/2;
+            for(const line of el.querySelectorAll(".sc-line:not([aria-hidden])")){
+                const rect=line.getBoundingClientRect(),style=getComputedStyle(line);
+                previous.set(Number(line.dataset.slot),{
+                    line,text:line.textContent,height:line.offsetHeight,font:parseFloat(style.fontSize),
+                    y:rect.top+rect.height/2-center,scale:line.offsetHeight?rect.height/line.offsetHeight:1,
+                    opacity:Number(style.opacity),filter:style.filter
+                });
+            }
+        }
         const frag=document.createDocumentFragment();
         for(let slot=-1;slot<=1;slot++){
             if(!values[slot+1])continue;
             const line=document.createElement("span");
             line.className="sc-line";line.dataset.slot=String(slot);
             line.textContent=values[slot+1];frag.append(line);
-            if(moving)line.animate([frame(slot+step),frame(slot)],{duration:220,easing:"cubic-bezier(.22,.7,.22,1)"});
-        }
-        if(moving && prior.values[1-step]){
-            const out=document.createElement("span");
-            out.className="sc-line";out.dataset.slot=String(-step);
-            out.setAttribute("aria-hidden","true");
-            out.textContent=prior.values[1-step];frag.append(out);
-            const a=out.animate([frame(-step),frame(-2*step)],{duration:220,easing:"cubic-bezier(.22,.7,.22,1)",fill:"forwards"});
-            a.onfinish=()=>out.remove();
         }
         el.replaceChildren(frag);
         this.fitLines();
+        if(!moving)return;
+        const transform=(y,scale=1)=>`translateY(calc(-50% + ${y}px)) scale(${scale})`;
+        const timing={duration:260,easing:"cubic-bezier(.25,.55,.32,1)"};
+        for(const line of Array.from(el.children)){
+            const slot=Number(line.dataset.slot),old=previous.get(slot+step);
+            const matched=old?.text===line.textContent;
+            // Keep the new line wrapped at its final size throughout the motion.
+            // When the line gains or loses a row, crossfade its old layout as it moves.
+            const sameHeight=matched && old.height===line.offsetHeight;
+            const font=parseFloat(getComputedStyle(line).fontSize);
+            const scale=sameHeight ? old.scale*old.font/font : 1;
+            line.animate([
+                {transform:transform(matched?old.y:(slot+step)*32,scale),opacity:sameHeight?old.opacity:0,filter:sameHeight?old.filter:"blur(.28px)"},
+                {transform:transform(slot*32),opacity:slot===0?1:.62,filter:slot===0?"blur(0px)":"blur(.28px)"}
+            ],timing);
+            if(sameHeight)previous.delete(slot+step);
+        }
+        for(const [slot,old] of previous){
+            const out=old.line.cloneNode(true);
+            out.setAttribute("aria-hidden","true");
+            el.append(out);
+            const animation=out.animate([
+                {transform:transform(old.y,old.scale),opacity:old.opacity,filter:old.filter},
+                {transform:transform((slot-step)*32),opacity:0,filter:"blur(.28px)"}
+            ],{...timing,fill:"forwards"});
+            animation.onfinish=()=>out.remove();
+        }
     }
 }
 
