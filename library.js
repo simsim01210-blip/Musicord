@@ -85,7 +85,7 @@ function snapshot() {
     const elapsed = seconds(root.querySelector(".playbackTimeline__timePassed"));
     const lengthText = seconds(root.querySelector(".playbackTimeline__duration"));
     const duration = lengthText < 0 ? (elapsed ?? 0) - lengthText : lengthText;
-    const mediaCandidates=Array.from(document.querySelectorAll("audio")).filter(node=>Number.isFinite(node.duration)&&duration>0&&Math.abs(node.duration-duration)<2&&Math.abs(node.currentTime-elapsed)<1.5);
+    const mediaCandidates=[musicFade.mediaClock?.(),...document.querySelectorAll("audio")].filter(node=>node&&Number.isFinite(node.duration)&&duration>0&&Math.abs(node.duration-duration)<2&&Math.abs(node.currentTime-elapsed)<1.5);
     const audio=mediaCandidates.find(node=>!node.paused)||mediaCandidates[0];
     const volumeValue = Number.parseFloat(volume?.getAttribute("aria-valuenow"));
     return {
@@ -451,6 +451,45 @@ port.addEventListener("message",async event=>{
     if(msg.type==="poll"&&typeof msg.lyricView==="boolean"){
         soundCloudLyricsEnabled=msg.lyricView;
         if(!soundCloudLyricsEnabled&&typeof restoreSoundCloudCaptions==="function")restoreSoundCloudCaptions();
+    }
+    if(msg.type==="ai-hint"){
+        const key=msg.key;
+        let language="",reference=[];
+        try{
+            const url=new URL(key,location.origin);
+            if(url.origin!==location.origin||url.protocol!=="https:"||!/^\/[^/]+\/[^/]+\/?$/.test(url.pathname)||snapshot()?.url!==key)throw Error("unavailable");
+            const response=await fetch(url.href,{credentials:"omit",redirect:"error",signal:AbortSignal.timeout(2200)});
+            if(!response.ok)throw Error("unavailable");
+            const html=await response.text();if(html.length>1000000)throw Error("unavailable");
+            const doc=new DOMParser().parseFromString(html,"text/html");
+            let description=doc.querySelector('meta[property="og:description"]')?.content||"";
+            // Only extract the selected track's public creator description.
+            for(const script of doc.querySelectorAll("script")){
+                const raw=script.textContent.match(/window\.__sc_hydration\s*=\s*(\[[\s\S]*\])\s*;?\s*$/)?.[1];
+                if(!raw)continue;
+                try{const sound=JSON.parse(raw).find(entry=>entry.hydratable==="sound"&&sameSoundCloudPage(entry.data?.permalink_url,key));
+                    if(typeof sound?.data?.description==="string")description=sound.data.description.slice(0,24000);
+                }catch{}
+                break;
+            }
+            let parts=description.match(/(?:^|\n)\s*(?:lyrics?|가사)\s*[:：]\s*([\s\S]*)/i)?.[1];
+            if(!parts){
+                const lines=description.split(/\r?\n/).map(line=>line.trim()).filter(Boolean);
+                const distinct=new Set(lines.map(line=>line.normalize("NFKC").toLowerCase()));
+                // Some creators paste lyrics without a heading. Require a
+                // substantial, short-line, repeating verse structure.
+                if(lines.length>=12&&distinct.size<=lines.length-2&&lines.filter(line=>line.length>=4&&line.length<=100).length>=lines.length*.85&&!/https?:\/\/|www\.|(?:^|\n)\s*(?:credits?|produced by|mixed by|tracklist)\b/i.test(description))parts=description;
+            }
+            if(parts){
+                reference=parts.split(/\r?\n/).map(line=>line.trim()).filter(line=>line&&line.length<=280&&!/^https?:|^#|^\[(?:verse|chorus|bridge|intro|outro).*\]$/i.test(line)).slice(0,180);
+                if(reference.length<3)reference=[];
+            }
+            const sample=(reference.length?reference.join(" "):description).slice(0,10000);
+            const ko=(sample.match(/[가-힣]/g)||[]).length,latin=(sample.match(/[A-Za-z]/g)||[]).length;
+            if(ko>=18&&ko>latin*.6)language="ko";
+            // A Latin-script description is not necessarily English lyrics.
+        }catch{}
+        post({type:"ai-hint",key,language,reference});return;
     }
     if(msg.type==="sc-open"){
         await catalog.resume(msg,post);emit();return;

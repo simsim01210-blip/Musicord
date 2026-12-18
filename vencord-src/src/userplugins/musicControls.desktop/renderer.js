@@ -1525,15 +1525,16 @@ class PlayerLyrics {
         this.aiKey="";this.aiLease=0;this.aiData=null;
     }
     syncAi(track){
-        const eligible=lyricPrefs.aiAvailable&&this.mode===3&&this.aiEligible&&!this.pending&&!this.data&&!this.nativePlain&&["SoundCloud","Spotify","YouTube Music"].includes(track?.service)&&track.playing&&!track.muted&&!track.advert&&!track.idle;
+        const instrumental=/(?:\binstrumental\b|\boff[ -]?vocal\b|\bkaraoke\b|\bbeat only\b|인스트루멘탈|연주곡|[\[(]\s*(?:MR|inst\.?|반주)\s*[\])])/i.test(track?.title||"");
+        const eligible=lyricPrefs.aiAvailable&&this.mode===3&&this.aiEligible&&!this.pending&&!this.data&&!this.nativePlain&&!instrumental&&["SoundCloud","Spotify","YouTube Music"].includes(track?.service)&&track.playing&&!track.muted&&!track.advert&&!track.idle;
         if(!eligible){if(this.aiKey)this.stopAi();return;}
         const key=track.url||track.title;
         if(this.aiKey!==key){this.stopAi();this.aiKey=key;}
         if(Date.now()-this.aiLease>=1500){
             this.aiLease=Date.now();this.player?.writeCommand?.({action:"lyricsAi",key,enabled:true});
         }
-        const line=lyricData(track.aiLyrics);
-        this.aiData=line?.line?{...line,generated:true}:null;
+        const timed=lyricData(track.aiTimedLyrics),line=lyricData(track.aiLyrics);
+        this.aiData=timed?.rows?{...timed,generated:true}:line?.line?{...line,generated:true}:null;
     }
     manual(step){
         if(!this.data?.plain)return;
@@ -2114,8 +2115,8 @@ function SoundCloudCatalogMenu({player, available, session}) {
                 h("span",{className:"sc-help-short"},"도움말")),
             "일시정지하면 3초 후 활동이 사라져요. Discord 사용자 설정에서 활동 개인정보 → 활동 공유와 해당 서버의 공유 설정을 확인하세요.") : null;
     const privacy=h("div",{className:"sc-only-row"},
-        h("button",{type:"button",title:"가사 자동은 서비스 가사와 LRCLIB를 사용합니다. AI 가사 자동은 가사를 찾지 못하고 재생 소리를 분석할 수 있을 때만 로컬 음성 인식을 실행합니다. 최초 약 36MB 다운로드가 필요하고 인식 지연과 오류가 생길 수 있습니다.",
-            onClick:()=>void player.lyrics.cycle()},player.lyrics.mode===3?({downloading:"AI 가사 설치 중",starting:"AI 가사 준비 중",unavailable:"AI 가사 연결 안 됨"}[player.current?.track.aiStatus]||"AI 가사 자동"): ["가사 끔","제공 가사만","가사 자동"][player.lyrics.mode]),
+        h("button",{type:"button",title:"가사 자동은 서비스 가사와 LRCLIB를 사용합니다. AI 가사 자동은 가사를 찾지 못하고 재생 소리를 분석할 수 있을 때만 로컬 음성 인식을 실행합니다. 최초 약 64MB 다운로드가 필요하고 인식 지연과 오류가 생길 수 있습니다. 분석한 구간을 다시 들으면 다음 가사도 표시합니다.",
+            onClick:()=>void player.lyrics.cycle()},player.lyrics.mode===3?({downloading:"AI 가사 설치 중",starting:"AI 가사 준비 중",unavailable:"AI 가사 연결 안 됨",unsupported:"AI 가사 미지원"}[player.current?.track.aiStatus]||"AI 가사 자동"): ["가사 끔","제공 가사만","가사 자동"][player.lyrics.mode]),
         h("button",{type:"button",className:"sc-listening",role:"switch","aria-label":"음악만 공유",
             "aria-checked":activity.only,disabled:!activity.ready,
             title:"이 PC에서 Musicord가 실행 중일 때만 적용돼요. 음악을 멈춰도 게임과 다른 활동은 계속 숨겨요.",

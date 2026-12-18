@@ -3,7 +3,7 @@ function createPlaybackFade(port, initialLimit=null) {
     const proto = HTMLMediaElement.prototype;
     const volume = Object.getOwnPropertyDescriptor(proto, "volume");
     const nativePlay = proto.play;
-    let active, ramp, seq = 0;
+    let active, clockMedia, ramp, seq = 0;
     const tracked = new WeakSet();
     const seen = new WeakSet();
     const valid=v=>Number.isFinite(v)&&v>=0&&v<=1;
@@ -117,6 +117,7 @@ function createPlaybackFade(port, initialLimit=null) {
         if (seen.has(media) || media.paused) return;
         seen.add(media);
         active = media;
+        clockMedia = media;
         limitVolume(media);
         if (!media.muted && media.volume>0 && !Object.hasOwn(media,"volume")) {
             try { begin(media,1); } catch { reset(); }
@@ -133,6 +134,7 @@ function createPlaybackFade(port, initialLimit=null) {
             if (active===media) active=null;
         };
         for (const event of ["pause","ended","emptied"]) media.addEventListener(event,stopped);
+        for (const event of ["ended","emptied"]) media.addEventListener(event,()=>{if(clockMedia===media)clockMedia=null;});
     }
     // SoundCloud can use detached Audio objects; YouTube also starts videos via autoplay.
     proto.play=function(...args) {
@@ -143,7 +145,7 @@ function createPlaybackFade(port, initialLimit=null) {
         if (e.target instanceof HTMLMediaElement) {track(e.target);onPlay(e.target);}
     },true);
     window.addEventListener("pagehide",reset);
-    return function handle(msg, pause) {
+    function handle(msg, pause) {
         if (msg.type==="reply" && msg.id<0) return true;
         if (msg.type!=="control") return false;
         if (["next","previous","playItem","platform"].includes(msg.action)) reset();
@@ -157,5 +159,9 @@ function createPlaybackFade(port, initialLimit=null) {
             else begin(media,0,()=>{ if (!media.paused && active===media) pause(); });
             return true;
         } catch {reset();return false;}
-    };
+    }
+    // SoundCloud may play through a detached Audio element. Read its actual
+    // media clock without creating an additional decoder or changing audio.
+    handle.mediaClock=()=>clockMedia;
+    return handle;
 }

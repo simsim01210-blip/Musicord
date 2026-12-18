@@ -661,7 +661,7 @@ sealed partial class AccountPlayer : LoginFrame {
             object advert;
             quiet=track==null||(!Equals(track["playing"],true)&&(!track.TryGetValue("advert",out advert)||!Equals(advert,true)));
             if(!quiet)lastUse=DateTime.UtcNow;
-            aiTrack=track;
+            RecordAiTrack(track);
             if(track==null){StopAi();state=awaitingTrack;}
             else{
                 ReconcileVolume(track);

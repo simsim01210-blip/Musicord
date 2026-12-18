@@ -276,6 +276,7 @@ sealed partial class AccountPlayer {
                     }
                     return;
                 }
+                if(type=="ai-hint"&&index==0){AiHint(m);return;}
                 if(type=="music-library"){await MusicLibrary(origin,m);return;}
                 if(index==1&&type=="catalog")IndexSpotifyRows(m);
                 if(type=="sc-open"&&origin==Origins[0]&&running!=null&&Equals(running["action"],"playItem")&&Equals(running["request"],m["request"])){

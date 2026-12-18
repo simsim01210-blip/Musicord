@@ -6,7 +6,7 @@ The Store installer is being prepared as a traditional desktop installer. It req
 
 The lightweight standalone installer fetches the pinned Vencord Installer CLI over HTTPS during installation, verifies its SHA-256 digest before execution, and removes the downloaded tool after use. An internet connection is required. The Store preview continues to bundle its pinned installer dependency. Musicord may clear its WebView2 disk and CacheStorage caches when they exceed 128 MiB during an idle period. Account cookies and local account storage are retained.
 
-The optional `AI 가사 자동` lyrics mode runs local recognition only after provider and LRCLIB lyrics are unavailable. It downloads about 36 MB of verified engine and model files on first use, uses two inference threads, and releases the worker on pause or track change. Audio capture is limited to Musicord's WebView2 process tree (Windows build 20348 or newer). Protected or otherwise unavailable audio may not be capturable. Generated captions are estimates and arrive after the audio has been heard.
+The optional `AI 가사 자동` lyrics mode runs local recognition only after provider and LRCLIB lyrics are unavailable. It downloads about 64 MB of verified engine and model files on first use, uses two inference threads, and releases the worker on pause or track change. Audio capture is limited to Musicord's WebView2 process tree (Windows build 20348 or newer). Protected or otherwise unavailable audio may not be capturable. Creator-provided SoundCloud lyric sheets can provide a next-line preview when a confident match is found. Previously analyzed parts of the current song are cached in memory for replay. Generated captions are estimates and arrive after the audio has been heard.
 
 ## Source review
 
@@ -18,7 +18,7 @@ This directory contains the source selected for review before public release. It
 | Vencord Installer | [v1.5.3, 9c88ad79b1a06a90862eb52d85e1437799b21f26](https://github.com/Vencord/Installer/tree/9c88ad79b1a06a90862eb52d85e1437799b21f26) |
 | SpotifyControls and BDFDB | [DevilBro / Mirco Wittrien](https://github.com/mwittrien/BetterDiscordAddons) |
 | WebView2 SDK | [Microsoft.Web.WebView2 1.0.4370.26](https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.4370.26) |
-| Optional local recognition engine | [whisper.cpp v1.7.6 (MIT)](https://github.com/ggml-org/whisper.cpp/tree/v1.7.6), [multilingual tiny Q5_1 model](https://huggingface.co/ggerganov/whisper.cpp/tree/f281eb45af861ab5e5297d23694b7d46e090c02c) |
+| Optional local recognition engine | [whisper.cpp v1.7.6 (MIT)](https://github.com/ggml-org/whisper.cpp/tree/v1.7.6), [multilingual base Q5_1 model](https://huggingface.co/ggerganov/whisper.cpp/tree/f281eb45af861ab5e5297d23694b7d46e090c02c) |
 
 ## Licensing
 

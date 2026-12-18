@@ -72,6 +72,12 @@ public sealed class ProcessAudioCapture : IDisposable
     [DllImport("Mmdevapi.dll",CharSet=CharSet.Unicode,ExactSpelling=true)]
     static extern int ActivateAudioInterfaceAsync(string device,ref Guid iid,ref ActivationVariant parameters,
         [MarshalAs(UnmanagedType.Interface)] IActivationHandler completion,out IActivationOperation operation);
+    [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)]
+    struct WindowsVersion{public uint Size,Major,Minor,Build,Platform;[MarshalAs(UnmanagedType.ByValTStr,SizeConst=128)] public string ServicePack;}
+    [DllImport("ntdll.dll")] static extern int RtlGetVersion(ref WindowsVersion version);
+    internal static bool Supported{
+        get{var v=new WindowsVersion{Size=(uint)Marshal.SizeOf(typeof(WindowsVersion))};return RtlGetVersion(ref v)==0&&v.Major>=10&&v.Build>=20348;}
+    }
 
     public const int SampleRate=44100;
     readonly AutoResetEvent ready=new AutoResetEvent(false);

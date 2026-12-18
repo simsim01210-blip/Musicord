@@ -84,7 +84,7 @@ function createPlaybackFade(port, initialLimit=null) {
     const proto = HTMLMediaElement.prototype;
     const volume = Object.getOwnPropertyDescriptor(proto, "volume");
     const nativePlay = proto.play;
-    let active, ramp, seq = 0;
+    let active, clockMedia, ramp, seq = 0;
     const tracked = new WeakSet();
     const seen = new WeakSet();
     const valid=v=>Number.isFinite(v)&&v>=0&&v<=1;
@@ -198,6 +198,7 @@ function createPlaybackFade(port, initialLimit=null) {
         if (seen.has(media) || media.paused) return;
         seen.add(media);
         active = media;
+        clockMedia = media;
         limitVolume(media);
         if (!media.muted && media.volume>0 && !Object.hasOwn(media,"volume")) {
             try { begin(media,1); } catch { reset(); }
@@ -214,6 +215,7 @@ function createPlaybackFade(port, initialLimit=null) {
             if (active===media) active=null;
         };
         for (const event of ["pause","ended","emptied"]) media.addEventListener(event,stopped);
+        for (const event of ["ended","emptied"]) media.addEventListener(event,()=>{if(clockMedia===media)clockMedia=null;});
     }
     // SoundCloud can use detached Audio objects; YouTube also starts videos via autoplay.
     proto.play=function(...args) {
@@ -224,7 +226,7 @@ function createPlaybackFade(port, initialLimit=null) {
         if (e.target instanceof HTMLMediaElement) {track(e.target);onPlay(e.target);}
     },true);
     window.addEventListener("pagehide",reset);
-    return function handle(msg, pause) {
+    function handle(msg, pause) {
         if (msg.type==="reply" && msg.id<0) return true;
         if (msg.type!=="control") return false;
         if (["next","previous","playItem","platform"].includes(msg.action)) reset();
@@ -238,7 +240,11 @@ function createPlaybackFade(port, initialLimit=null) {
             else begin(media,0,()=>{ if (!media.paused && active===media) pause(); });
             return true;
         } catch {reset();return false;}
-    };
+    }
+    // SoundCloud may play through a detached Audio element. Read its actual
+    // media clock without creating an additional decoder or changing audio.
+    handle.mediaClock=()=>clockMedia;
+    return handle;
 }
 
 const musicFade=window===top&&["https://soundcloud.com","https://open.spotify.com","https://music.youtube.com"].includes(location.origin)&&window.chrome?.webview&&typeof HTMLMediaElement!=="undefined"?createPlaybackFade(window.chrome.webview):()=>false;
@@ -326,7 +332,7 @@ function snapshot() {
     const elapsed = seconds(root.querySelector(".playbackTimeline__timePassed"));
     const lengthText = seconds(root.querySelector(".playbackTimeline__duration"));
     const duration = lengthText < 0 ? (elapsed ?? 0) - lengthText : lengthText;
-    const mediaCandidates=Array.from(document.querySelectorAll("audio")).filter(node=>Number.isFinite(node.duration)&&duration>0&&Math.abs(node.duration-duration)<2&&Math.abs(node.currentTime-elapsed)<1.5);
+    const mediaCandidates=[musicFade.mediaClock?.(),...document.querySelectorAll("audio")].filter(node=>node&&Number.isFinite(node.duration)&&duration>0&&Math.abs(node.duration-duration)<2&&Math.abs(node.currentTime-elapsed)<1.5);
     const audio=mediaCandidates.find(node=>!node.paused)||mediaCandidates[0];
     const volumeValue = Number.parseFloat(volume?.getAttribute("aria-valuenow"));
     return {
@@ -915,6 +921,45 @@ port.addEventListener("message",async event=>{
     if(msg.type==="poll"&&typeof msg.lyricView==="boolean"){
         soundCloudLyricsEnabled=msg.lyricView;
         if(!soundCloudLyricsEnabled&&typeof restoreSoundCloudCaptions==="function")restoreSoundCloudCaptions();
+    }
+    if(msg.type==="ai-hint"){
+        const key=msg.key;
+        let language="",reference=[];
+        try{
+            const url=new URL(key,location.origin);
+            if(url.origin!==location.origin||url.protocol!=="https:"||!/^\/[^/]+\/[^/]+\/?$/.test(url.pathname)||snapshot()?.url!==key)throw Error("unavailable");
+            const response=await fetch(url.href,{credentials:"omit",redirect:"error",signal:AbortSignal.timeout(2200)});
+            if(!response.ok)throw Error("unavailable");
+            const html=await response.text();if(html.length>1000000)throw Error("unavailable");
+            const doc=new DOMParser().parseFromString(html,"text/html");
+            let description=doc.querySelector('meta[property="og:description"]')?.content||"";
+            // Only extract the selected track's public creator description.
+            for(const script of doc.querySelectorAll("script")){
+                const raw=script.textContent.match(/window\.__sc_hydration\s*=\s*(\[[\s\S]*\])\s*;?\s*$/)?.[1];
+                if(!raw)continue;
+                try{const sound=JSON.parse(raw).find(entry=>entry.hydratable==="sound"&&sameSoundCloudPage(entry.data?.permalink_url,key));
+                    if(typeof sound?.data?.description==="string")description=sound.data.description.slice(0,24000);
+                }catch{}
+                break;
+            }
+            let parts=description.match(/(?:^|\n)\s*(?:lyrics?|가사)\s*[:：]\s*([\s\S]*)/i)?.[1];
+            if(!parts){
+                const lines=description.split(/\r?\n/).map(line=>line.trim()).filter(Boolean);
+                const distinct=new Set(lines.map(line=>line.normalize("NFKC").toLowerCase()));
+                // Some creators paste lyrics without a heading. Require a
+                // substantial, short-line, repeating verse structure.
+                if(lines.length>=12&&distinct.size<=lines.length-2&&lines.filter(line=>line.length>=4&&line.length<=100).length>=lines.length*.85&&!/https?:\/\/|www\.|(?:^|\n)\s*(?:credits?|produced by|mixed by|tracklist)\b/i.test(description))parts=description;
+            }
+            if(parts){
+                reference=parts.split(/\r?\n/).map(line=>line.trim()).filter(line=>line&&line.length<=280&&!/^https?:|^#|^\[(?:verse|chorus|bridge|intro|outro).*\]$/i.test(line)).slice(0,180);
+                if(reference.length<3)reference=[];
+            }
+            const sample=(reference.length?reference.join(" "):description).slice(0,10000);
+            const ko=(sample.match(/[가-힣]/g)||[]).length,latin=(sample.match(/[A-Za-z]/g)||[]).length;
+            if(ko>=18&&ko>latin*.6)language="ko";
+            // A Latin-script description is not necessarily English lyrics.
+        }catch{}
+        post({type:"ai-hint",key,language,reference});return;
     }
     if(msg.type==="sc-open"){
         await catalog.resume(msg,post);emit();return;
