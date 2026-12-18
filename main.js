@@ -1,7 +1,8 @@
 (()=>{'use strict';
 // Use only lyrics that the active service has already made available.
 // Leave normal closed captions and their playback preferences alone.
-function serviceLyrics(media) {
+let spotifyLyricIdentity="",spotifyLyricSheet="",spotifyOldSheet="";
+function serviceLyrics(media,spotifyTrack) {
     try {
         const tracks = (media || document.querySelector("audio, video"))?.textTracks;
         for (const track of Array.from(tracks || [])) {
@@ -20,11 +21,47 @@ function serviceLyrics(media) {
             const lrc = synced.getAttribute("data-synced-lyrics") || synced.textContent;
             if (lrc?.includes("[")) return {lrc:lrc.slice(0,24000)};
         }
-        const lines=Array.from(document.querySelectorAll('[data-testid="lyrics-line"],[data-testid="fullscreen-lyric"],.lyrics-lyricsContent-lyric,[data-testid="lyrics-active-line"]'));
-        const index=lines.findIndex(node=>node.matches('[aria-current="true"],[data-active="true"],[data-current="true"],.lyrics-lyricsContent-active,[data-testid="lyrics-active-line"]'));
+        const selector='[data-testid="lyrics-line"],[data-testid="fullscreen-lyric"],.lyrics-lyricsContent-lyric,[data-testid="lyrics-active-line"]';
+        const root=document.querySelector('#main-view');
+        const mainLines=Array.from(root?.querySelectorAll(selector)||[]);
+        const lines=(mainLines.length?mainLines:Array.from(document.querySelectorAll(selector)))
+            .filter(node=>!node.parentElement?.closest(selector)&&!node.closest('[hidden],[aria-hidden="true"]')&&node.getClientRects().length>0);
+        if(spotifyTrack){
+            // Never attribute the preceding song's still-mounted lyric sheet
+            // to the new song while Spotify replaces the lyric view.
+            const sheet=[lines.length,lines[0]?.textContent,lines[1]?.textContent,lines.at(-1)?.textContent].join("\n");
+            if(spotifyLyricIdentity!==spotifyTrack){
+                spotifyOldSheet=spotifyLyricSheet;spotifyLyricIdentity=spotifyTrack;
+            }
+            if(!lines.length){spotifyOldSheet="";spotifyLyricSheet="";return null;}
+            if(sheet===spotifyOldSheet)return null;
+            spotifyOldSheet="";spotifyLyricSheet=sheet;
+        }
+        const active='[aria-current="true"],[aria-selected="true"],[data-active="true"],[data-current="true"],.lyrics-lyricsContent-active,[data-testid="lyrics-active-line"]';
+        const selected=lines.filter(node=>node.matches(active)||node.querySelector(active));
+        let index=selected.length===1?lines.indexOf(selected[0]):-1;
+        // Spotify can replace semantic active classes with generated classes.
+        // Use the unique white highlighted line only when other rows clearly
+        // have a different color. Ambiguous sheets remain eligible for fallback.
+        if(!selected.length&&spotifyTrack&&lines.length>=3){
+            const colors=new Map();
+            const bright=[];
+            for(const [i,node] of lines.entries()){
+                const classes=node.className+"\n"+node.getAttribute("style");
+                if(!colors.has(classes))colors.set(classes,getComputedStyle(node).color);
+                if(colors.get(classes)==="rgb(255, 255, 255)")bright.push(i);
+            }
+            if(bright.length===1)index=bright[0];
+        }
         if(index>=0){
             const read=i=>lines[i]?.textContent?.trim().slice(0,280)||"";
             if(read(index))return {line:read(index),before:read(index-1),after:read(index+1),index};
+        }
+        // The provider may have only untimed lyrics. Keep those as a manual
+        // fallback, while the renderer can still look for verified timecodes.
+        if(spotifyTrack&&lines.length>1){
+            const plain=lines.map(node=>node.textContent.trim()).filter(Boolean).join("\n").slice(0,24000);
+            if(plain)return {plain};
         }
     } catch {}
     return null;
@@ -948,22 +985,24 @@ function repeatState(node){
 function snapshot(){
  const b=bar();if(!b)return null;
  const m=navigator.mediaSession?.metadata,v=media();
- const titleNode=q(yt?".title.ytmusic-player-bar,.content-info-wrapper .title,.title":"[data-testid=context-item-link],[data-testid=context-item-info-title] a,a[href*='/track/']",b);
- const advert=advertising();
+ const titleNode=q("[data-testid=context-item-info-title],[data-testid=context-item-link],a[href*='/track/']",b);
+ const advert=advertising(b);
  const title=advert?"Spotify 광고":txt(titleNode)||m?.title;if(!title)return null;
  const artist=advert?"":txt(q(yt?".byline a,.byline,.subtitle a":'[data-testid=context-item-info-artist],a[href*="/artist/"]',b))||m?.artist||"";
  const split=txt(q(".time-info",b)).split("/");
  const volumeSlider=slider("volume"),vol=Number(volumeSlider?.value??attr(volumeSlider,"aria-valuenow"))/(Number(volumeSlider?.max)||1);
  const play=button("toggle"),repeat=button("repeat"),shuffle=button("shuffle");
  const isOn=n=>attr(n,"aria-pressed")==="true"||attr(n,"data-active")==="true"||n?.hasAttribute("active")||/repeat-all|repeat-one|SHUFFLE_ALL/i.test(attr(n,"repeat-mode")+attr(n,"shuffle-mode"));
- const key=idFrom(titleNode?.href)||idFrom(q("a[href*='watch?v=']",b)?.href);
+ const key=idFrom(titleNode?.href)||idFrom(q("a[href*='/track/']",titleNode)?.href)||idFrom(titleNode?.closest("a[href*='/track/']")?.href)||idFrom(q("a[href*='/track/']",b)?.href);
  const controls=Object.fromEntries(Object.keys(tools).map(k=>[k,available(button(k,b))]));
  const duration=Number.isFinite(v?.duration)?v.duration:time(yt?(split[1]||""):txt(q("[data-testid=playback-duration]",b)));
+ const elapsed=time(txt(q("[data-testid=playback-position]",b)));
+ const precise=advert?null:progressPosition(slider("seek"),elapsed,duration);
  const playing=(v?!v.paused:navigator.mediaSession?.playbackState==="playing")||/pause|일시.?정지/i.test(attr(play,"aria-label")+attr(play,"title"))||!!q("[data-testid=hold-button]",play);
  const muted=v?v.muted||v.volume===0:vol===0||/unmute|음소거 해제/i.test(attr(button("mute"),"aria-label"));
  const art=picture(q(yt?".thumbnail-image-wrapper,.middle-controls,.content-info-wrapper":"[data-testid=cover-art-image], [data-testid=now-playing-widget]",b))||picture(b)||m?.artwork?.at(-1)?.src||"";
- return {service:name,title,artist,url:advert?"":linkFor(key),art:advert?"":art,playing:!!playing,lyrics:!advert&&typeof serviceLyrics==="function"?serviceLyrics(v):null,
- position:v?.currentTime??time(yt?split[0]:txt(q("[data-testid=playback-position]",b))),duration,volume:v?.volume??Math.max(0,Math.min(1,vol||0)),muted,
+ return {service:name,title,artist,url:advert?"":linkFor(key),art:advert?"":art,playing:!!playing,lyrics:!advert&&typeof serviceLyrics==="function"?serviceLyrics(v,title+"\n"+artist):null,
+ position:precise??elapsed,positionPrecise:precise!==null,duration,volume:v?.volume??Math.max(0,Math.min(1,vol||0)),muted,
  shuffle:!!isOn(shuffle),repeat:repeatState(repeat),advert,
  controls:{...controls,volume:!!v||available(volumeSlider),seek:!advert&&duration>0&&(!!v||available(slider("seek"))),mute:!!v||controls.mute}};
 }
@@ -1064,9 +1103,30 @@ function matches(t,item){
  if(key&&item.key)return key===item.key;
  return t.title===item.title&&(!item.artist||t.artist===item.artist);
 }
-function advertising(){
- const b=bar();
- return !!b&&(!!q('[data-testid="ad-slot"],[data-testid="ad-player"],[data-testid="ad-label"]',b)||/(^|\n)\s*(광고|Advertisement|Ad)\s*(\n|$)/i.test(b.innerText||""));
+function progressPosition(input,elapsed,duration){
+ if(!input||!available(input)||duration<=0)return null;
+ const min=Number(input.min||0),max=Number(input.max),value=Number(input.value);
+ if(!Number.isFinite(value)||!(max>min)||value<min||value>max)return null;
+ const step=input.step==="any"?0:Number(input.step||1)*duration/(max-min);
+ const position=min===0&&max>=1000&&Math.abs(max/1000-duration)<=1.25?value/1000:(value-min)/(max-min)*duration;
+ // A coarse or stale progress input cannot improve the visible time sample.
+ return step<=.25&&Math.abs(position-elapsed)<=1.25?position:null;
+}
+function advertising(b=bar()){
+ if(!b)return false;
+ const visible=node=>!node.closest('[hidden]')&&node.getClientRects().length>0&&getComputedStyle(node).visibility!=="hidden";
+ // The ad subtitle belongs to the current player, even when Media Session
+ // still contains the preceding song. Ignore ads elsewhere in the page.
+ const marker='[data-testid="context-item-info-ad-subtitle"],[data-testid="context-item-info-ad-title"],[data-testid="ad-slot"],[data-testid="ad-player"],[data-testid="ad-label"]';
+ if(all(marker,b).some(visible))return true;
+ const label=/^(?:Spotify\s+)?(?:광고(?:\s*(?:재생\s*중|남은\s*시간))?|advertisement(?:\s+playing)?|ad\s+playing)(?:\s*[·:–-]\s*\d{1,2}:\d{2})?$/i;
+ for(const n of all('[aria-label],[title]',b)){
+  if(n.closest('[data-testid=context-item-info-title],[data-testid=context-item-link],a[href*="/track/"]'))continue;
+  if((label.test(attr(n,"aria-label").trim())||label.test(attr(n,"title").trim()))&&visible(n))return true;
+ }
+ // Bare text such as a song titled "Ad" is ambiguous. Require a disabled
+ // progress control and no song link before using this older UI fallback.
+ return !q('[data-testid=context-item-info-title],[data-testid=context-item-link],a[href*="/track/"]',b)&&!available(slider("seek"))&&/(^|\n)\s*(?:광고|Advertisement|Ad)\s*(\n|$)/i.test(b.innerText||"");
 }
 function pauseLabel(n){return /pause|일시.?정지/i.test(attr(n,"aria-label")+attr(n,"title"))}
 async function verifySelection(item,before,epoch){
@@ -1168,9 +1228,18 @@ async function dispatch(msg){
 }
 if(web){
  let settle; const send=()=>web.postMessage({type:"state",track:snapshot(),library:true});
- let repeatNode=null;
+ let repeatNode=null,adBar=null,wasAdvert=false;
+ const adObserver=typeof MutationObserver==="function"?new MutationObserver(()=>{
+  const next=advertising(adBar);
+  if(next!==wasAdvert){wasAdvert=next;send();}
+ }):null;
  const repeatObserver=typeof MutationObserver==="function"?new MutationObserver(()=>send()):null;
  function observeRepeat(){
+  const currentBar=bar();
+  if(currentBar!==adBar){
+   adObserver?.disconnect();adBar=currentBar;wasAdvert=advertising(currentBar);
+   if(adBar)adObserver?.observe(adBar,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:["data-testid","aria-label","title","hidden","aria-hidden","disabled","aria-disabled"]});
+  }
   const node=button("repeat");
   if(node===repeatNode)return;
   repeatObserver?.disconnect();
@@ -1190,14 +1259,14 @@ if(web){
   if(!b||advertising()||!enabled){
    observe?.disconnect();lyricRoot=null;return;
   }
-  const title=txt(q('[data-testid=context-item-link],[data-testid=context-item-info-title] a,a[href*="/track/"]',b));
+  const title=txt(q('[data-testid=context-item-info-title],[data-testid=context-item-link],a[href*="/track/"]',b))||navigator.mediaSession?.metadata?.title;
   if(!title)return;
   if(lyricSong!==title){lyricSong=title;lyricAttempted=false;}
   const line=q(lyricSelector);
   const area=line?.parentElement?.parentElement;
   if(area!==lyricRoot){
    observe?.disconnect();lyricRoot=area;
-   if(area)observe?.observe(area,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:["class","aria-current","data-active","data-current","data-testid"]});
+   if(area)observe?.observe(area,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:["class","style","aria-current","aria-selected","data-active","data-current","data-testid"]});
   }
   if(line||lyricAttempted||location.pathname.endsWith("/lyrics"))return;
   // The player is Musicord's own hidden WebView. Never open an external tab.

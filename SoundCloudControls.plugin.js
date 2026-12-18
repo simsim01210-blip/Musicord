@@ -55,7 +55,8 @@ const activityPrefs = {
     }
 };
 const STALE_AFTER = 6500;
-const MUSICORD_AD_COVER = "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1254 1254"><path fill="#000" d="M0 0h1254v1254H0z"/><path fill="#fff" d="M170 897 200 687 332 644 297 897ZM335 897 398 452 536 407 469 897ZM518 897 566 552 697 597 650 897ZM697 897 771 382 914 336 830 897ZM880 897 923 605 1068 644 1025 897Z"/></svg>');
+const MUSICORD_AD_MARK = "M170 897 200 687 332 644 297 897ZM335 897 398 452 536 407 469 897ZM518 897 566 552 697 597 650 897ZM697 897 771 382 914 336 830 897ZM880 897 923 605 1068 644 1025 897Z";
+const MUSICORD_AD_COVER = "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1254 1254"><path fill="#000" d="M0 0h1254v1254H0z"/><path fill="#fff" d="'+MUSICORD_AD_MARK+'"/></svg>');
 const MUSICORD_DOWNLOAD_URL="https://musicord.lil0ri.com/";
 const SESSION_FILE = /^state-([a-f0-9]{32})\.json$/;
 const CATALOG_TABS = [["queue", "다음 재생"], ["playlists", "내 플레이리스트"], ["likes", "좋아요"]];
@@ -821,9 +822,13 @@ function updateClock(previous, state, now, wallTime) {
     const age = playing ? Math.max(0, wallTime - receivedAt) / 1000 : 0;
     const sample = Math.max(0, Number(track.position) || 0);
     const reported = Math.min(duration, sample + age);
+    const precise = track.positionPrecise === true || track.service === "YouTube Music";
     let position = reported;
     let rate = 1;
-    if (sameTrack && (playing || (track.service!=="YouTube Music" && Number.isInteger(sample)))) {
+    if (sameTrack && precise && playing) {
+        const expected = positionAt(previous, now);
+        if (Math.abs(reported-expected)<.12)position=expected;
+    } else if (sameTrack && !precise && (playing || Number.isInteger(sample))) {
         const expected = positionAt(previous, now);
         const difference = reported - expected;
         if (Math.abs(difference) < 1.6) {
@@ -844,7 +849,7 @@ function idleState() {
 function visiblePlayerState(state) {
     if (!state) return "";
     const {title, artist, art, url, duration, playing, repeat, shuffle, controls} = state.track;
-    return JSON.stringify([state.track.account,state.track.idle,state.track.volumeLabel, state.track.service, title, artist, art, url, duration, playing, repeat, shuffle, controls, state.library, state.session]);
+    return JSON.stringify([state.track.account,state.track.idle,state.track.advert,state.track.volumeLabel, state.track.service, title, artist, art, url, duration, playing, repeat, shuffle, controls, state.library, state.session]);
 }
 
 function trustedUrl(value, validHost) {
@@ -1291,7 +1296,7 @@ async function findLyrics(q,duration,active,onPlain=()=>{}) {
     if(!active()||limited)return plain;
     const alternatives=lyricAlternates(q);
     const alternate=alternatives[0]||q;
-    const attempts=[...alternatives.slice(0,1).map(query=>[query,"structured"]),[alternate,"signature"],[alternate,"keywords"]];
+    const attempts=[...alternatives.slice(0,3).map(query=>[query,"structured"]),[alternate,"signature"],[alternate,"keywords"]];
     const pending=new Map();
     if(first===timeout)pending.set(-1,primary.then(data=>({id:-1,data})));
     for(const [index,[query,mode]] of attempts.entries())pending.set(index,lookup(query,mode).then(data=>({id:index,data})));
@@ -1385,7 +1390,7 @@ class PlayerLyrics {
     }
     reset(){
         clearTimeout(this.lookup);clearTimeout(this.tick);
-        this.key=null;this.local="";this.data=null;this.pending=null;this.plainSource=null;this.lines=null;this.lineSeenAt=null;
+        this.key=null;this.local="";this.data=null;this.pending=null;this.plainSource=null;this.lines=null;this.lineSeenAt=null;this.nativePlain=null;this.nativePlainSource="";
         this.draw();
     }
     sync(){
@@ -1397,9 +1402,12 @@ class PlayerLyrics {
         const key=JSON.stringify([state.session,t.service,t.url,t.title,t.artist]);
         if(this.key!==key){this.reset();this.key=key;}
         const local=t.lyrics && JSON.stringify(t.lyrics);
-        if(local && this.local!==local){
+        if(local && this.local!==local && this.nativePlainSource!==local){
             const parsed=lyricData(t.lyrics);
-            if(parsed){
+            if(parsed?.plain){
+                this.nativePlain=parsed;this.nativePlainSource=local;
+                if(this.data?.plain||this.mode===1&&!this.data)this.data=parsed;
+            }else if(parsed){
                 clearTimeout(this.lookup);this.pending=null;
                 this.local=local;this.data=parsed;
             }
@@ -1409,7 +1417,7 @@ class PlayerLyrics {
         if(this.data?.line){
             if(local===this.local)this.lineSeenAt=state.receivedAt;
             else if(state.receivedAt-this.lineSeenAt>=1200){
-                this.local="";this.data=null;this.lineSeenAt=null;
+                this.local="";this.data=this.mode===1?this.nativePlain:null;this.lineSeenAt=null;
             }
         }
         if(!this.local && this.mode===2 && (t.playing || t.position>0) && !this.pending && !this.data && t.duration>0 && t.duration<=3600){
@@ -1417,23 +1425,23 @@ class PlayerLyrics {
             if(q.song && q.artist){
                 const id=JSON.stringify([q.song,q.artist,Math.round(t.duration)]);
                 const hit=this.cache.get(id);
-                if(hit && hit.until>Date.now()) this.data=hit.data;
+                if(hit && hit.until>Date.now()) this.data=hit.data?.rows?hit.data:this.nativePlain||hit.data;
                 else {
                     const job=this.pending={};
                     this.lookup=setTimeout(async()=>{
                         if(this.pending!==job)return;
                         const data=await findLyrics(q,t.duration,()=>this.pending===job,plain=>{
                             if(this.pending!==job)return;
-                            this.data=plain;this.draw();
+                            this.data=this.nativePlain||plain;this.draw();
                         }).catch(()=>null);
                         if(this.pending!==job)return;
                         this.pending=null;
                         if(this.cache.size>=80)this.cache.delete(this.cache.keys().next().value);
                         this.cache.set(id,{data,until:Date.now()+(data?7200000:120000)});
-                        this.data=data;this.draw();
+                        this.data=data?.rows?data:this.nativePlain||data;this.draw();
                     },150);
                 }
-            }
+            }else if(this.nativePlain)this.data=this.nativePlain;
         }
         this.draw();
     }
@@ -1472,7 +1480,8 @@ class PlayerLyrics {
         if(c && d?.rows){
             // Compensate for whole-second samples and the line's entrance.
             // Use the same offset when paused so the active line stays put.
-            const lead=d.approx ? .80 : this.player.current?.track.service==="SoundCloud" ? .25 : .65;
+            const track=this.player.current?.track;
+            const lead=d.approx ? .80 : track?.positionPrecise||track?.service==="YouTube Music" ? .12 : track?.service==="SoundCloud" ? .25 : .65;
             const pos=positionAt(c,performance.now())+lead;
             let lo=0,hi=d.rows.length;
             while(lo<hi){const mid=(lo+hi)>>1;if(d.rows[mid].at<=pos)lo=mid+1;else hi=mid;}
@@ -2380,6 +2389,7 @@ module.exports = class SoundCloudControls {
                     this.render();
                 }
             })
+            : spotifyAd ? create("svg",{className:classes._spotifycontrolscover,viewBox:"0 0 1254 1254",width:"100%",height:"100%","aria-hidden":true},create("path",{fill:"#000",d:"M0 0h1254v1254H0z"}),create("path",{fill:"#fff",d:MUSICORD_AD_MARK}))
             : create("svg",{className:classes._spotifycontrolscover,viewBox:"0 0 40 40",width:"100%",height:"100%","aria-hidden":true},create("rect",{width:40,height:40,rx:5,fill:"currentColor",opacity:.09}),create("path",{fill:"currentColor",opacity:.8,d:"M16 11 30 8v17a5 4 0 1 1-3-3.7v-8.2l-8 1.7V28a5 4 0 1 1-3-3.7Z"}));
         const coverLabel = this.expanded ? "플레이어 접기" : "플레이어 펼치기";
         const player = create("div", {
