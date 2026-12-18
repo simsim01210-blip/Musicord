@@ -152,6 +152,7 @@ partial class Setup {
     }
     static void RemoveData(string local,string roam,bool bd,bool vc){
         var root=Path.Combine(local,"SoundCloudControls");
+        DeleteTree(Path.Combine(root,"AiLyrics"));
         foreach(string folder in new[]{"MusicProfile","Profile"}){
             var dir=Path.Combine(root,folder);
             DeleteTree(Path.Combine(dir,"EBWebView"));

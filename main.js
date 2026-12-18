@@ -2,11 +2,23 @@
 // Use only lyrics that the active service has already made available.
 // Leave normal closed captions and their playback preferences alone.
 let spotifyLyricIdentity="",spotifyLyricSheet="",spotifyOldSheet="";
+let soundCloudCaptionTrack=null;
+function restoreSoundCloudCaptions(){
+    if(soundCloudCaptionTrack?.mode==="hidden")soundCloudCaptionTrack.mode="disabled";
+    soundCloudCaptionTrack=null;
+}
 function serviceLyrics(media,spotifyTrack) {
     try {
         const tracks = (media || document.querySelector("audio, video"))?.textTracks;
-        for (const track of Array.from(tracks || [])) {
-            if (!/lyrics?|가사|歌詞/i.test(track.label || "") || !track.cues?.length) continue;
+        const candidates=Array.from(tracks||[]);
+        const soundCloud=typeof location!=="undefined"&&location.origin==="https://soundcloud.com";
+        if(soundCloud&&soundCloudCaptionTrack&&!candidates.includes(soundCloudCaptionTrack))restoreSoundCloudCaptions();
+        for (const track of candidates) {
+            const nativeSoundCloudCaption=soundCloud&&["captions","subtitles"].includes(track.kind);
+            if(nativeSoundCloudCaption&&track.mode==="disabled"&&!soundCloudCaptionTrack){
+                soundCloudCaptionTrack=track;track.mode="hidden";
+            }
+            if ((!/lyrics?|가사|歌詞/i.test(track.label || "")&&!nativeSoundCloudCaption) || !track.cues?.length) continue;
             const rows = [];
             let size = 0;
             for (const cue of Array.from(track.cues).slice(0,800)) {
@@ -314,6 +326,8 @@ function snapshot() {
     const elapsed = seconds(root.querySelector(".playbackTimeline__timePassed"));
     const lengthText = seconds(root.querySelector(".playbackTimeline__duration"));
     const duration = lengthText < 0 ? (elapsed ?? 0) - lengthText : lengthText;
+    const mediaCandidates=Array.from(document.querySelectorAll("audio")).filter(node=>Number.isFinite(node.duration)&&duration>0&&Math.abs(node.duration-duration)<2&&Math.abs(node.currentTime-elapsed)<1.5);
+    const audio=mediaCandidates.find(node=>!node.paused)||mediaCandidates[0];
     const volumeValue = Number.parseFloat(volume?.getAttribute("aria-valuenow"));
     return {
         title,
@@ -325,7 +339,7 @@ function snapshot() {
         shuffle: root.querySelector(selectors.shuffle)?.matches(".m-shuffling, [aria-pressed='true']") ?? false,
         repeat: repeat?.classList.contains("m-one") ? "one" : repeat?.classList.contains("m-all") ? "all" : "off",
         muted: root.querySelector(".volume")?.matches(".m-muted, .muted") || volumeValue === 0,
-        lyrics:serviceLyrics(), position: elapsed ?? 0,
+        lyrics:isMain&&soundCloudLyricsEnabled?serviceLyrics(audio):null, position: audio?.currentTime ?? elapsed ?? 0, positionPrecise:!!audio,
         duration: duration ?? 0,
         volume: Number.isFinite(volumeValue) ? Math.max(0, Math.min(1, volumeValue)) : 1,
         controls: {
@@ -872,6 +886,7 @@ function local(msg){
     });
 }
 const send=(tab,msg,timeout)=>tab===1?local(msg):query("lookup",{msg},timeout);
+let soundCloudLyricsEnabled=true;
 const catalog=isMain?createSoundCloudCatalog(send,()=>1):null;
 function emit(){post({type:"state",track:snapshot(),library:true})}
 let settle;
@@ -896,6 +911,10 @@ port.addEventListener("message",async event=>{
             post({type:"reply",id:msg.id,value:await local(msg.msg)});
         }
         return;
+    }
+    if(msg.type==="poll"&&typeof msg.lyricView==="boolean"){
+        soundCloudLyricsEnabled=msg.lyricView;
+        if(!soundCloudLyricsEnabled&&typeof restoreSoundCloudCaptions==="function")restoreSoundCloudCaptions();
     }
     if(msg.type==="sc-open"){
         await catalog.resume(msg,post);emit();return;

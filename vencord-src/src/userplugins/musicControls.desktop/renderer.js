@@ -17,7 +17,7 @@ import { createRoot, React, ReactDOM, FluxDispatcher, UserSettingsProtoStore, Ap
 const api = () => VencordNative.pluginHelpers.Musicord;
 function schedulePanelRefresh(panel) {
     // Only live service lines need low latency. Timed lyrics schedule themselves.
-    const delay=panel.lyrics.mode && panel.clock?.playing && panel.lyrics.data?.line ? 100 :
+    const delay=panel.lyrics.mode && panel.clock?.playing && (panel.lyrics.data?.line||panel.lyrics.aiData?.line) ? 100 :
         panel.clock?.playing || panel.catalogOpen || panel.pendingToggle || panel.pendingSeek ? 500 : 1000;
     if(panel.refreshDelay===delay)return;
     clearInterval(panel.timer);
@@ -46,6 +46,7 @@ async function panelReady(panel) {
     await api().checkLyrics(values);
 }
 const lyricPrefs = {
+    aiAvailable: true,
     mode: value => api().lyricMode?.(value) ?? 2,
     search: (song,artist,mode,duration) => api().lyricSearch?.(song,artist,mode,duration) ?? []
 };
@@ -390,6 +391,7 @@ function playerStyle(UI) {
         .sc-live-lyrics .sc-line[data-slot="1"] {transform:translateY(calc(-50% + 32px))}
         .sc-live-lyrics .sc-line[data-slot="0"]:not([aria-hidden]) {z-index:2}
         .sc-live-lyrics.sc-plain:focus-visible {outline:1px solid #fff6;outline-offset:-2px}
+        .sc-live-lyrics.sc-ai::after {content:"AI";position:absolute;right:8px;top:6px;font-size:9px;font-weight:700;opacity:.7;color:#fff}
         .soundcloud-controls .sc-cover-button {
             cursor: pointer;
             flex-shrink: 0;
@@ -928,7 +930,7 @@ function idleState() {
 function visiblePlayerState(state) {
     if (!state) return "";
     const {title, artist, art, url, duration, playing, repeat, shuffle, controls} = state.track;
-    return JSON.stringify([state.track.account,state.track.idle,state.track.advert,state.track.volumeLabel, state.track.service, title, artist, art, url, duration, playing, repeat, shuffle, controls, state.library, state.session]);
+    return JSON.stringify([state.track.account,state.track.idle,state.track.advert,state.track.aiStatus,state.track.volumeLabel, state.track.service, title, artist, art, url, duration, playing, repeat, shuffle, controls, state.library, state.session]);
 }
 
 function trustedUrl(value, validHost) {
@@ -1437,23 +1439,24 @@ class PlayerLyrics {
         };
         Promise.resolve(lyricPrefs.mode()).then(mode=>{
             if(!this.player)return;
-            this.mode=[0,1,2].includes(mode)?mode:2;
+            this.mode=(lyricPrefs.aiAvailable?[0,1,2,3]:[0,1,2]).includes(mode)?mode:2;
             this.sync();
             if(player.catalogOpen)player.render();
         }).catch(()=>{});
     }
     async cycle(){
-        const next=(this.mode+2)%3;
+        const next=lyricPrefs.aiAvailable?[2,0,3,1][this.mode]:(this.mode+2)%3;
         try { await lyricPrefs.mode(next); }
         catch { toast("가사 설정을 저장하지 못했어요.",{type:"error"});return; }
         if(!this.player)return;
         this.mode=next;this.reset();this.sync();this.player.render();
     }
     stop(){
-        this.player=null;this.reset();this.node=null;this.cache.clear();
+        this.stopAi();this.player=null;this.reset();this.node=null;this.cache.clear();
     }
     reset(){
         clearTimeout(this.lookup);clearTimeout(this.tick);
+        this.stopAi();this.aiEligible=false;this.aiData=null;
         this.key=null;this.local="";this.data=null;this.pending=null;this.plainSource=null;this.lines=null;this.lineSeenAt=null;this.nativePlain=null;this.nativePlainSource="";
         this.draw();
     }
@@ -1484,13 +1487,17 @@ class PlayerLyrics {
                 this.local="";this.data=this.mode===1?this.nativePlain:null;this.lineSeenAt=null;
             }
         }
-        if(!this.local && this.mode===2 && (t.playing || t.position>0) && !this.pending && !this.data && t.duration>0 && t.duration<=3600){
+        if(!this.local && this.mode>=2 && (t.playing || t.position>0) && !this.pending && !this.data && t.duration>0 && t.duration<=3600){
             const q=lyricQuery(t);
             if(q.song && q.artist){
                 const id=JSON.stringify([q.song,q.artist,Math.round(t.duration)]);
                 const hit=this.cache.get(id);
-                if(hit && hit.until>Date.now()) this.data=hit.data?.rows?hit.data:this.nativePlain||hit.data;
+                if(hit && hit.until>Date.now()){
+                    this.data=hit.data?.rows?hit.data:this.nativePlain||hit.data;
+                    this.aiEligible=!this.data;
+                }
                 else {
+                    this.aiEligible=false;
                     const job=this.pending={};
                     this.lookup=setTimeout(async()=>{
                         if(this.pending!==job)return;
@@ -1502,12 +1509,31 @@ class PlayerLyrics {
                         this.pending=null;
                         if(this.cache.size>=80)this.cache.delete(this.cache.keys().next().value);
                         this.cache.set(id,{data,until:Date.now()+(data?7200000:120000)});
-                        this.data=data?.rows?data:this.nativePlain||data;this.draw();
+                        this.data=data?.rows?data:this.nativePlain||data;
+                        this.aiEligible=!this.data;this.syncAi(this.player?.current?.track);this.draw();
                     },150);
                 }
             }else if(this.nativePlain)this.data=this.nativePlain;
+            else this.aiEligible=true;
         }
+        if(this.mode===3&&!this.data&&!this.pending&&!this.nativePlain&&!(t.duration>0&&t.duration<=3600))this.aiEligible=true;
+        this.syncAi(t);
         this.draw();
+    }
+    stopAi(){
+        if(this.aiKey)this.player?.writeCommand?.({action:"lyricsAi",key:this.aiKey,enabled:false});
+        this.aiKey="";this.aiLease=0;this.aiData=null;
+    }
+    syncAi(track){
+        const eligible=lyricPrefs.aiAvailable&&this.mode===3&&this.aiEligible&&!this.pending&&!this.data&&!this.nativePlain&&["SoundCloud","Spotify","YouTube Music"].includes(track?.service)&&track.playing&&!track.muted&&!track.advert&&!track.idle;
+        if(!eligible){if(this.aiKey)this.stopAi();return;}
+        const key=track.url||track.title;
+        if(this.aiKey!==key){this.stopAi();this.aiKey=key;}
+        if(Date.now()-this.aiLease>=1500){
+            this.aiLease=Date.now();this.player?.writeCommand?.({action:"lyricsAi",key,enabled:true});
+        }
+        const line=lyricData(track.aiLyrics);
+        this.aiData=line?.line?{...line,generated:true}:null;
     }
     manual(step){
         if(!this.data?.plain)return;
@@ -1538,14 +1564,14 @@ class PlayerLyrics {
     }
     draw(){
         clearTimeout(this.tick);
-        const el=this.node,c=this.player?.clock,d=this.data;
+        const el=this.node,c=this.player?.clock,d=this.data||this.aiData;
         if(!el)return;
         let values=[],idx=0;
         if(c && d?.rows){
             // Compensate for whole-second samples and the line's entrance.
             // Use the same offset when paused so the active line stays put.
             const track=this.player.current?.track;
-            const lead=d.approx ? .80 : track?.positionPrecise||track?.service==="YouTube Music" ? .12 : track?.service==="SoundCloud" ? .25 : .65;
+            const lead=d.approx ? .80 : track?.positionPrecise||track?.service==="YouTube Music" ? .08 : track?.service==="SoundCloud" ? .25 : .65;
             const pos=positionAt(c,performance.now())+lead;
             let lo=0,hi=d.rows.length;
             while(lo<hi){const mid=(lo+hi)>>1;if(d.rows[mid].at<=pos)lo=mid+1;else hi=mid;}
@@ -1571,12 +1597,13 @@ class PlayerLyrics {
         }
         const plain=!!d?.plain;
         el.classList.toggle("sc-paused",!c?.playing||!values.length);
-        const key=JSON.stringify([values,idx,plain]);
+        const key=JSON.stringify([values,idx,plain,!!d?.generated]);
         if(this.shown===key)return;
         this.shown=key;
         const prior=this.window;
         this.window=values.length?{values,idx,source:d}:null;
         el.classList.toggle("sc-plain",plain);
+        el.classList.toggle("sc-ai",!!d?.generated);
         clearTimeout(this.hideTimer);
         if(!values.length){
             el.removeAttribute("tabindex");
@@ -1590,9 +1617,9 @@ class PlayerLyrics {
         }
         el.hidden=false;
         if(plain)el.tabIndex=0;else el.removeAttribute("tabindex");
-        el.title=plain?"시간 정보가 없어요. 방향키로 가사를 넘기세요.":d.approx?"같은 가사의 다른 버전을 참고한 예상 타이밍입니다.":"";
+        el.title=d.generated?"AI 음성 인식 · 실시간 추정 가사":plain?"시간 정보가 없어요. 방향키로 가사를 넘기세요.":d.approx?"같은 가사의 다른 버전을 참고한 예상 타이밍입니다.":"";
         const delta=prior ? idx-prior.idx : 0;
-        const step=prior && (prior.source===d && Math.abs(delta)===1 ? delta :
+        const step=prior && ((prior.source===d||prior.source?.generated&&d.generated) && Math.abs(delta)===1 ? delta :
             values[1] && values[1]===prior.values[2] ? 1 :
             values[1] && values[1]===prior.values[0] ? -1 : 0);
         const moving=!!c?.playing && !!step && !window.matchMedia("(prefers-reduced-motion: reduce)").matches && !!el.animate;
@@ -2087,8 +2114,8 @@ function SoundCloudCatalogMenu({player, available, session}) {
                 h("span",{className:"sc-help-short"},"도움말")),
             "일시정지하면 3초 후 활동이 사라져요. Discord 사용자 설정에서 활동 개인정보 → 활동 공유와 해당 서버의 공유 설정을 확인하세요.") : null;
     const privacy=h("div",{className:"sc-only-row"},
-        h("button",{type:"button",title:"가사 자동은 서비스 가사를 먼저 쓰고 없으면 곡명과 아티스트로 LRCLIB에서 검색합니다. 클릭해 제공 가사만 보기 또는 끄기로 변경합니다.",
-            onClick:()=>void player.lyrics.cycle()},["가사 끔","제공 가사만","가사 자동"][player.lyrics.mode]),
+        h("button",{type:"button",title:"가사 자동은 서비스 가사와 LRCLIB를 사용합니다. AI 가사 자동은 가사를 찾지 못하고 재생 소리를 분석할 수 있을 때만 로컬 음성 인식을 실행합니다. 최초 약 36MB 다운로드가 필요하고 인식 지연과 오류가 생길 수 있습니다.",
+            onClick:()=>void player.lyrics.cycle()},player.lyrics.mode===3?({downloading:"AI 가사 설치 중",starting:"AI 가사 준비 중",unavailable:"AI 가사 연결 안 됨"}[player.current?.track.aiStatus]||"AI 가사 자동"): ["가사 끔","제공 가사만","가사 자동"][player.lyrics.mode]),
         h("button",{type:"button",className:"sc-listening",role:"switch","aria-label":"음악만 공유",
             "aria-checked":activity.only,disabled:!activity.ready,
             title:"이 PC에서 Musicord가 실행 중일 때만 적용돼요. 음악을 멈춰도 게임과 다른 활동은 계속 숨겨요.",

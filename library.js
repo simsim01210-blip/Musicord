@@ -85,6 +85,8 @@ function snapshot() {
     const elapsed = seconds(root.querySelector(".playbackTimeline__timePassed"));
     const lengthText = seconds(root.querySelector(".playbackTimeline__duration"));
     const duration = lengthText < 0 ? (elapsed ?? 0) - lengthText : lengthText;
+    const mediaCandidates=Array.from(document.querySelectorAll("audio")).filter(node=>Number.isFinite(node.duration)&&duration>0&&Math.abs(node.duration-duration)<2&&Math.abs(node.currentTime-elapsed)<1.5);
+    const audio=mediaCandidates.find(node=>!node.paused)||mediaCandidates[0];
     const volumeValue = Number.parseFloat(volume?.getAttribute("aria-valuenow"));
     return {
         title,
@@ -96,7 +98,7 @@ function snapshot() {
         shuffle: root.querySelector(selectors.shuffle)?.matches(".m-shuffling, [aria-pressed='true']") ?? false,
         repeat: repeat?.classList.contains("m-one") ? "one" : repeat?.classList.contains("m-all") ? "all" : "off",
         muted: root.querySelector(".volume")?.matches(".m-muted, .muted") || volumeValue === 0,
-        lyrics:serviceLyrics(), position: elapsed ?? 0,
+        lyrics:isMain&&soundCloudLyricsEnabled?serviceLyrics(audio):null, position: audio?.currentTime ?? elapsed ?? 0, positionPrecise:!!audio,
         duration: duration ?? 0,
         volume: Number.isFinite(volumeValue) ? Math.max(0, Math.min(1, volumeValue)) : 1,
         controls: {
@@ -420,6 +422,7 @@ function local(msg){
     });
 }
 const send=(tab,msg,timeout)=>tab===1?local(msg):query("lookup",{msg},timeout);
+let soundCloudLyricsEnabled=true;
 const catalog=isMain?createSoundCloudCatalog(send,()=>1):null;
 function emit(){post({type:"state",track:snapshot(),library:true})}
 let settle;
@@ -444,6 +447,10 @@ port.addEventListener("message",async event=>{
             post({type:"reply",id:msg.id,value:await local(msg.msg)});
         }
         return;
+    }
+    if(msg.type==="poll"&&typeof msg.lyricView==="boolean"){
+        soundCloudLyricsEnabled=msg.lyricView;
+        if(!soundCloudLyricsEnabled&&typeof restoreSoundCloudCaptions==="function")restoreSoundCloudCaptions();
     }
     if(msg.type==="sc-open"){
         await catalog.resume(msg,post);emit();return;

@@ -9,7 +9,10 @@ js+=";"+read("spotify.js")+";"+read("youtube.js");
  const fade=main?read("playback-fade.js")+
    '\nconst musicFade=window===top&&["https://soundcloud.com","https://open.spotify.com","https://music.youtube.com"].includes(location.origin)&&window.chrome?.webview&&typeof HTMLMediaElement!=="undefined"?createPlaybackFade(window.chrome.webview):()=>false;':
    "const musicFade=()=>false;";
- js=js.replace("        position: elapsed ?? 0,","        lyrics:serviceLyrics(), position: elapsed ?? 0,");
+ js=js.replace("    const volumeValue = Number.parseFloat(volume?.getAttribute(\"aria-valuenow\"));",`    const mediaCandidates=Array.from(document.querySelectorAll("audio")).filter(node=>Number.isFinite(node.duration)&&duration>0&&Math.abs(node.duration-duration)<2&&Math.abs(node.currentTime-elapsed)<1.5);
+    const audio=mediaCandidates.find(node=>!node.paused)||mediaCandidates[0];
+    const volumeValue = Number.parseFloat(volume?.getAttribute("aria-valuenow"));`);
+ js=js.replace("        position: elapsed ?? 0,","        lyrics:isMain&&soundCloudLyricsEnabled?serviceLyrics(audio):null, position: audio?.currentTime ?? elapsed ?? 0, positionPrecise:!!audio,");
  js="(()=>{'use strict';\n"+(main?read("service-lyrics.js"):"function serviceLyrics(){return null;}")+"\n"+fade+"\n"+js+"\n})();";
  new Function(js);write(main?"main.js":"library.js",js);
 }

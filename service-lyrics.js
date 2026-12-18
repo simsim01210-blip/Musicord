@@ -1,11 +1,23 @@
 // Use only lyrics that the active service has already made available.
 // Leave normal closed captions and their playback preferences alone.
 let spotifyLyricIdentity="",spotifyLyricSheet="",spotifyOldSheet="";
+let soundCloudCaptionTrack=null;
+function restoreSoundCloudCaptions(){
+    if(soundCloudCaptionTrack?.mode==="hidden")soundCloudCaptionTrack.mode="disabled";
+    soundCloudCaptionTrack=null;
+}
 function serviceLyrics(media,spotifyTrack) {
     try {
         const tracks = (media || document.querySelector("audio, video"))?.textTracks;
-        for (const track of Array.from(tracks || [])) {
-            if (!/lyrics?|가사|歌詞/i.test(track.label || "") || !track.cues?.length) continue;
+        const candidates=Array.from(tracks||[]);
+        const soundCloud=typeof location!=="undefined"&&location.origin==="https://soundcloud.com";
+        if(soundCloud&&soundCloudCaptionTrack&&!candidates.includes(soundCloudCaptionTrack))restoreSoundCloudCaptions();
+        for (const track of candidates) {
+            const nativeSoundCloudCaption=soundCloud&&["captions","subtitles"].includes(track.kind);
+            if(nativeSoundCloudCaption&&track.mode==="disabled"&&!soundCloudCaptionTrack){
+                soundCloudCaptionTrack=track;track.mode="hidden";
+            }
+            if ((!/lyrics?|가사|歌詞/i.test(track.label || "")&&!nativeSoundCloudCaption) || !track.cues?.length) continue;
             const rows = [];
             let size = 0;
             for (const cue of Array.from(track.cues).slice(0,800)) {

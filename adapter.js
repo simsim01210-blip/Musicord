@@ -26,6 +26,7 @@ function local(msg){
     });
 }
 const send=(tab,msg,timeout)=>tab===1?local(msg):query("lookup",{msg},timeout);
+let soundCloudLyricsEnabled=true;
 const catalog=isMain?createSoundCloudCatalog(send,()=>1):null;
 function emit(){post({type:"state",track:snapshot(),library:true})}
 let settle;
@@ -50,6 +51,10 @@ port.addEventListener("message",async event=>{
             post({type:"reply",id:msg.id,value:await local(msg.msg)});
         }
         return;
+    }
+    if(msg.type==="poll"&&typeof msg.lyricView==="boolean"){
+        soundCloudLyricsEnabled=msg.lyricView;
+        if(!soundCloudLyricsEnabled&&typeof restoreSoundCloudCaptions==="function")restoreSoundCloudCaptions();
     }
     if(msg.type==="sc-open"){
         await catalog.resume(msg,post);emit();return;

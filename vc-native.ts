@@ -68,13 +68,13 @@ export async function musicOnly(_event: unknown, value?: boolean) {
 
 export async function lyricMode(_event: unknown, value?: number) {
     const file = join(folder,"lyrics.json");
-    if (value===0 || value===1 || value===2) {
+    if (value===0 || value===1 || value===2 || value===3) {
         await mkdir(folder,{recursive:true});
         await writeFile(file,String(value));
         return value;
     }
     const stored = await readFile(file,"utf8").catch(()=>"2");
-    return stored==="0"?0:stored==="1"?1:2;
+    return stored==="0"?0:stored==="1"?1:stored==="3"?3:2;
 }
 
 export async function lyricSearch(_event: unknown, song: string, artist: string, mode="structured", duration=0) {
@@ -100,7 +100,7 @@ export async function lyricSearch(_event: unknown, song: string, artist: string,
 
 export async function send(_event: unknown, session: string, command: Record<string, any>) {
     if (!/^[a-f0-9]{32}$/.test(session)) throw Error("Invalid session");
-    if (!["toggle","previous","next","shuffle","repeat","mute","volume","seek","catalog","catalogClose","playItem","platform"].includes(command.action)) throw Error("Invalid command");
+    if (!["toggle","previous","next","shuffle","repeat","mute","volume","seek","catalog","catalogClose","playItem","platform","lyricsAi"].includes(command.action)) throw Error("Invalid command");
     const request = Date.now() + "-" + String(++serial).padStart(7,"0");
     const file = join(folder,"command-"+session+"-"+request+".json");
     const payload = JSON.stringify({...command,request});

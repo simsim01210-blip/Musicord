@@ -184,6 +184,7 @@ sealed partial class AccountPlayer : LoginFrame {
         try{BeginInvoke((Action)(()=>{try{fn();}catch(Exception ex){Error(ex);}}));}catch(InvalidOperationException){}
     }
     void Error(Exception ex){
+        StopAi();
         
 #if TEST
         if(test){Console.Error.WriteLine(ex.ToString());testDone.Set();}
@@ -208,6 +209,7 @@ sealed partial class AccountPlayer : LoginFrame {
     }
     async void Finish(){
         if(disposed)return;
+        StopAi();
         SaveVolumeLimit();
         disposed=true;Hide();
         try{await ReleaseLogin();}
@@ -522,6 +524,7 @@ sealed partial class AccountPlayer : LoginFrame {
     void Forward(string data,Dictionary<string,object> cmd){
         if(!Live||!started)return;
         if(cmd==null){
+            if(aiLyrics!=null && DateTime.UtcNow>=aiLeaseUntil){StopAi();PublishAiTrack();}
             if(library!=null&&libraryInit==null&&running==null&&requests.Count==0&&(DateTime.UtcNow-lastCatalogUse).TotalSeconds>=20){
                 if(!catalogOpen)ReleaseLibrary();
                 else if(!library.Sleeping){lastCatalogUse=DateTime.UtcNow;library.Sleep();}
@@ -529,7 +532,7 @@ sealed partial class AccountPlayer : LoginFrame {
             if(main.Sleeping)return;
             if(CanSleep()&&DateTime.UtcNow>=nextSleep){OptimizeIdle();return;}
         }
-        if(cmd==null && index==1 && !test){
+        if(cmd==null && (index==0||index==1) && !test){
             var mode=Path.Combine(Bridge.Folder,"lyrics.json");
             try{
                 bool enabled=!File.Exists(mode)||File.ReadAllText(mode).Trim()!="0";
@@ -538,6 +541,8 @@ sealed partial class AccountPlayer : LoginFrame {
         }
         if(cmd!=null){
             string action=(string)cmd["action"];
+            if(action=="lyricsAi"){AiRequest(cmd);return;}
+            if(action=="seek"||action=="next"||action=="previous"||action=="toggle"){StopAi();aiLeaseKey="";PublishAiTrack();}
             if(action=="platform")return;
             if(action=="catalogClose"){
                 catalogOpen=false;
@@ -656,10 +661,12 @@ sealed partial class AccountPlayer : LoginFrame {
             object advert;
             quiet=track==null||(!Equals(track["playing"],true)&&(!track.TryGetValue("advert",out advert)||!Equals(advert,true)));
             if(!quiet)lastUse=DateTime.UtcNow;
-            if(track==null)state=awaitingTrack;
+            aiTrack=track;
+            if(track==null){StopAi();state=awaitingTrack;}
             else{
                 ReconcileVolume(track);
                 track["service"]=Names[index];track["account"]=true;
+                UpdateAi();AddAiState(track);
                 state=json.Serialize(new{type="state",library=true,track=track});
             }
             Bridge.Publish(state);

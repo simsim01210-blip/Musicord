@@ -120,6 +120,12 @@ internal static class Bridge
             if (!TryDelete(path) || command == null) continue;
 
             string rawAction = GetString(command, "action");
+            if(rawAction=="lyricsAi"){
+                string key=GetString(command,"key");object enabled;
+                if(key.Length>0&&key.Length<=512&&command.TryGetValue("enabled",out enabled)&&enabled is bool)
+                    emit(json.Serialize(new{type="control",action="lyricsAi",key=key,enabled=enabled}));
+                continue;
+            }
             if (rawAction == "catalog" || rawAction == "playItem" || rawAction == "catalogClose")
             {
                 var catalog = CatalogCommand(command, rawAction);
