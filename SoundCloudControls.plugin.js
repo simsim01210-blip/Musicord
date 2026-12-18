@@ -1749,7 +1749,7 @@ class ListeningActivity {
         if (!resumed && this.last?.identity===identity && this.last.key === key &&
             (!this.last.retryAt || now < this.last.retryAt) && (!duration || Math.abs(this.last.start-start) < 3000)) return;
         const activity = {type:2, name:t.service, details:title, state:artist ? "by "+artist : t.service,
-            application_id:"0", flags:1, status_display_type:2,buttons:["Musicord 다운로드"],metadata:{button_urls:[MUSICORD_DOWNLOAD_URL]}};
+            application_id:"0", flags:1, status_display_type:2,buttons:["Musicord"],metadata:{button_urls:[MUSICORD_DOWNLOAD_URL]}};
         if (duration > 0 && Number.isFinite(duration)) activity.timestamps = {start,end:start+Math.round(duration*1000)};
         const last = {key,start,identity};
         if (!art) return this.publish(activity,last);

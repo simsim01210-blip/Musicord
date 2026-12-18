@@ -42,7 +42,7 @@ fs.writeFileSync(path+"index.ts",[
 '    authors: [Devs.LocalMusic],',
 '    enabledByDefault: true,',
 '    isMusicordActivity(activity: { type?: number; application_id?: string; name?: string; buttons?: string[]; metadata?: { button_urls?: string[] } } | undefined) {',
-'        return activity?.type === 2 && activity.application_id === "0" && ["SoundCloud", "Spotify", "YouTube Music"].includes(activity.name ?? "") && activity.buttons?.[0] === "Musicord 다운로드" && activity.metadata?.button_urls?.[0] === "https://musicord.lil0ri.com/";',
+'        return activity?.type === 2 && activity.application_id === "0" && ["SoundCloud", "Spotify", "YouTube Music"].includes(activity.name ?? "") && activity.buttons?.[0] === "Musicord" && activity.metadata?.button_urls?.[0] === "https://musicord.lil0ri.com/";',
 '    },',
 '    patches: [{',
 '        find: ".USER_PROFILE_ACTIVITY_BUTTONS),",',
