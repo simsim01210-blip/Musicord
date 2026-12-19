@@ -1833,7 +1833,7 @@ class ListeningActivity {
         const knownDuration=Number.isFinite(duration)&&duration>0;
         const position=Math.max(0,Math.min(knownDuration?duration:Infinity,Number(t.position)||0));
         const start = Math.round(state.receivedAt - position*1000);
-        const pausedTime=t.playing?"":knownDuration?formatTime(position)+" / "+formatTime(duration):"일시 정지";
+        const pausedTime=t.playing?"":"일시 정지"+(knownDuration?" · "+formatTime(position)+" / "+formatTime(duration):"");
         let stateText=artist?"by "+artist:advert?"":t.service;
         if(pausedTime){
             if(stateText)stateText=Array.from(stateText).slice(0,128-pausedTime.length-3).join("")+" · "+pausedTime;
