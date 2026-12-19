@@ -1198,7 +1198,7 @@ function activityCovers(track) {
             }
         }
     }
-    return [...new Set(candidates)];
+    return [...new Set([...candidates,MUSICORD_ACTIVITY_AD_ART])];
 }
 
 async function resolveActivityArtwork(candidates) {
@@ -1748,6 +1748,16 @@ class ListeningActivity {
     getDispatcher() {
         try { return this.dispatcher ||= activityPrefs.dispatcher(); } catch { return null; }
     }
+    imageFor(covers) {
+        const key=covers.join("\n");
+        if (!this.images.has(key)) {
+            if (this.images.size >= 48) this.images.delete(this.images.keys().next().value);
+            const image=resolveActivityArtwork(covers);
+            this.images.set(key,image);
+            image.then(id=>{if(!id&&this.images.get(key)===image)this.images.delete(key);});
+        }
+        return this.images.get(key);
+    }
     sync(state) {
         let sharing;
         if (this.enabled) {
@@ -1774,6 +1784,8 @@ class ListeningActivity {
         const position=Math.max(0,Math.min(knownDuration?duration:Infinity,Number(t.position)||0));
         const start = Math.round(state.receivedAt - position*1000);
         const pausedTime=t.playing?"":"일시 정지"+(knownDuration?" · "+formatTime(position)+" / "+formatTime(duration):"");
+        const pausedSegments=pausedTime&&knownDuration?Math.round(10*position/duration):null;
+        const pausedBar=pausedSegments===null?"":"━".repeat(pausedSegments)+"●"+"─".repeat(10-pausedSegments);
         let stateText=artist?"by "+artist:advert?"":t.service;
         if(pausedTime){
             if(stateText)stateText=Array.from(stateText).slice(0,128-pausedTime.length-3).join("")+" · "+pausedTime;
@@ -1792,22 +1804,21 @@ class ListeningActivity {
         // uses fixed elapsed/total text until the player resumes.
         if (t.playing&&knownDuration) activity.timestamps = {start,end:start+Math.round(duration*1000)};
         const last = {key,start,identity};
-        if (!art) return this.publish(activity,last);
-        if (!this.images.has(art)) {
-            if (this.images.size >= 48) this.images.delete(this.images.keys().next().value);
-            this.images.set(art, resolveActivityArtwork(covers));
-        }
-        const image = this.images.get(art);
+        const image=this.imageFor(covers);
+        const logo=this.imageFor([MUSICORD_ACTIVITY_AD_ART]);
         // Publish text promptly on a slow connection. Ignore late covers after pause or skip.
         this.last = last;
         const timer = setTimeout(() => {
             if (this.last === last) this.publish(activity,last);
         }, 650);
-        image.then(id => {
+        Promise.all([image,logo]).then(([id,badge]) => {
             if (this.last !== last) return;
             clearTimeout(timer);
             if (typeof id === "string" && /^mp:external\//.test(id)) {
-                this.publish({...activity,assets:{large_image:id,large_text:title}},last);
+                const assets={large_image:id};
+                if(pausedBar)assets.large_text=pausedBar;
+                if(!advert&&badge&&id!==badge)Object.assign(assets,{small_image:badge,small_text:"Musicord",small_url:MUSICORD_DOWNLOAD_URL});
+                this.publish({...activity,assets},last);
             } else {
                 this.images.delete(art);
                 last.retryAt = Date.now() + 10000;
