@@ -10,19 +10,20 @@ const likedKeys=new Set<string>();
 const notified=new Set<string>();
 let timer:ReturnType<typeof setInterval>|undefined,style:HTMLStyleElement|undefined,syncing=false;
 
-const css=`.musicord-profile-title{display:flex;align-items:center;gap:5px;min-width:0}.musicord-profile-title>:first-child{min-width:0;flex:0 1 auto}.musicord-heart{position:relative;display:grid;place-items:center;width:22px;height:22px;flex:0 0 22px;border:0;border-radius:6px;padding:3px;color:var(--text-muted,#949ba4);background:transparent;cursor:pointer;line-height:1}.musicord-heart svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;transition:transform .18s,color .15s,fill .15s}.musicord-heart:hover:not(:disabled) svg{transform:scale(1.14);color:var(--interactive-active,#ddd)}.musicord-heart[data-liked=true]{color:#e36688}.musicord-heart[data-liked=true] svg{fill:currentColor}.musicord-heart:disabled{cursor:default}.musicord-heart[data-burst=true] svg{animation:musicord-heart-pop .46s cubic-bezier(.23,.92,.26,1.22) both}.musicord-heart-sparks{position:absolute;left:50%;top:50%;width:0;height:0;pointer-events:none;z-index:10}.musicord-heart-sparks i{position:absolute;top:-2px;left:-2px;width:4px;height:4px;border-radius:50%;background:var(--spark);animation:musicord-heart-spark .62s cubic-bezier(.14,.69,.18,1) both;animation-delay:var(--delay);opacity:0}@keyframes musicord-heart-pop{0%{transform:scale(1)}20%{transform:scale(.72)}55%{transform:scale(1.36)}100%{transform:scale(1)}}@keyframes musicord-heart-spark{0%{opacity:0;transform:translate(0,0) scale(.2)}16%{opacity:1;transform:translate(calc(var(--dx)*.25),calc(var(--dy)*.25)) scale(1)}70%{opacity:.8}100%{opacity:0;transform:translate(var(--dx),var(--dy)) scale(.45)}}.musicord-square-badge,.musicord-square-badge img{border-radius:7px!important}.musicord-square-badge{overflow:hidden!important}.sc-hearts-connect{font:inherit!important;font-weight:650!important;padding:3px 6px!important;border-radius:5px!important;cursor:pointer}.sc-hearts-connect:disabled{opacity:.6;cursor:default}@media(prefers-reduced-motion:reduce){.musicord-heart[data-burst=true] svg,.musicord-heart-sparks i{animation:none!important}}`;
+const css=`.musicord-profile-title{display:flex;align-items:center;gap:5px;min-width:0}.musicord-profile-title>:first-child{min-width:0;flex:0 1 auto}.musicord-heart{position:relative;display:grid;place-items:center;width:22px;height:22px;flex:0 0 22px;border:0;border-radius:6px;padding:3px;color:var(--text-muted,#949ba4);background:transparent;cursor:pointer;line-height:1}.musicord-heart svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;transition:transform .18s,color .15s,fill .15s}.musicord-heart:hover:not(:disabled) svg{transform:scale(1.14);color:var(--interactive-active,#ddd)}.musicord-heart[data-liked=true]{color:#e36688}.musicord-heart[data-liked=true] svg{fill:currentColor}.musicord-heart:disabled{cursor:default}.musicord-heart[data-burst=true] svg{animation:musicord-heart-pop .46s cubic-bezier(.23,.92,.26,1.22) both}.musicord-heart-sparks{position:absolute;left:50%;top:50%;width:0;height:0;pointer-events:none;z-index:10}.musicord-heart-sparks i{position:absolute;top:-2px;left:-2px;width:4px;height:4px;border-radius:50%;background:var(--spark);animation:musicord-heart-spark .62s cubic-bezier(.14,.69,.18,1) both;animation-delay:var(--delay);opacity:0}@keyframes musicord-heart-pop{0%{transform:scale(1)}20%{transform:scale(.72)}55%{transform:scale(1.36)}100%{transform:scale(1)}}@keyframes musicord-heart-spark{0%{opacity:0;transform:translate(0,0) scale(.2)}16%{opacity:1;transform:translate(calc(var(--dx)*.25),calc(var(--dy)*.25)) scale(1)}70%{opacity:.8}100%{opacity:0;transform:translate(var(--dx),var(--dy)) scale(.45)}}.musicord-square-badge{border-radius:7px!important;overflow:visible!important;background:transparent!important;box-shadow:0 0 0 1.5px rgba(255,255,255,.85)}.musicord-square-badge-image,.musicord-square-badge-image img{display:block;border-radius:7px!important;overflow:hidden!important}.sc-hearts-connect{font:inherit!important;font-weight:650!important;padding:3px 6px!important;border-radius:5px!important;cursor:pointer}.sc-hearts-connect:disabled{opacity:.6;cursor:default}@media(prefers-reduced-motion:reduce){.musicord-heart[data-burst=true] svg,.musicord-heart-sparks i{animation:none!important}}`;
 
 function notice(body:string){showNotification({title:"Musicord",body});}
+function connectionChanged(){window.dispatchEvent(new Event("musicord-hearts-connection"));}
 const connectionMessage=(error?:string)=>error==="wrong_account"?"현재 Discord와 같은 계정으로 인증해 주세요.":error==="secure_storage"?"이 PC에서 안전한 계정 저장소를 사용할 수 없어요.":"좋아요 계정 연결에 실패했어요. 다시 시도해 주세요.";
 
 export function HeartConnectionControl(){
     const [linked,setLinked]=useState(false),[busy,setBusy]=useState(false);
-    useEffect(()=>{let alive=true;void api().heartStatus(account()).then(s=>{if(alive)setLinked(!!s.user);}).catch(()=>{});return()=>{alive=false;};},[]);
+    useEffect(()=>{let alive=true;const refresh=()=>void api().heartStatus(account()).then(s=>{if(alive)setLinked(!!s.user);}).catch(()=>{});refresh();window.addEventListener("musicord-hearts-connection",refresh);return()=>{alive=false;window.removeEventListener("musicord-hearts-connection",refresh);};},[]);
     const click=async()=>{
         setBusy(true);
         try{
-            if(linked){await api().heartDisconnect();setLinked(false);notice("좋아요 계정 연결을 해제했어요.");}
-            else{const result=await api().heartConnect(account());if(result.user){setLinked(true);notice("좋아요 계정이 연결되었어요.");}else notice(connectionMessage(result.error));}
+            if(linked){await api().heartDisconnect();setLinked(false);connectionChanged();notice("좋아요 계정 연결을 해제했어요.");}
+            else{const result=await api().heartConnect(account());if(result.user){setLinked(true);connectionChanged();notice("좋아요 계정이 연결되었어요.");}else notice(connectionMessage(result.error));}
         }catch{notice("좋아요 서비스를 사용할 수 없어요.");}finally{setBusy(false);}
     };
     return <button type="button" className="sc-hearts-connect" title="Discord 계정 연결 후 좋아요를 보내고 받을 수 있어요." onClick={()=>void click()} disabled={busy}>{busy?"계정 연결 중…":linked?"하트 연결 해제":"하트 계정 연결"}</button>;
@@ -44,13 +45,13 @@ function ProfileHeart({recipient,song}:{recipient:string;song:string}){
             const status=await api().heartTrackStatus(viewer,recipient,song);if(!alive)return;
             setLinked(status.connected);setAvailable(status.available);if(status.liked){likedKeys.add(key);setLiked(true);}
         }catch{}};
-        void read();return()=>{alive=false;};
+        void read();window.addEventListener("musicord-hearts-connection",read);return()=>{alive=false;window.removeEventListener("musicord-hearts-connection",read);};
     },[key,own]);
     useEffect(()=>{if(!burst)return;const stop=setTimeout(()=>setBurst(false),750);return()=>clearTimeout(stop);},[burst]);
     const send=async(event:React.MouseEvent)=>{
         event.preventDefault();event.stopPropagation();if(busy||liked||!validId.test(viewer))return;setBusy(true);
         try{
-            if(!linked){const connected=await api().heartConnect(viewer);if(!connected.user){notice(connectionMessage(connected.error));return;}setLinked(true);if(own){notice("좋아요 계정이 연결되었어요.");return;}}
+            if(!linked){const connected=await api().heartConnect(viewer);if(!connected.user){notice(connectionMessage(connected.error));return;}setLinked(true);connectionChanged();if(own){notice("좋아요 계정이 연결되었어요.");return;}}
             if(own)return;
             const result=await api().heartSend(viewer,recipient,song);
             if(result.liked){likedKeys.add(key);if(likedKeys.size>512)likedKeys.delete(likedKeys.values().next().value!);setLiked(true);if(!result.duplicate)setBurst(true);}
@@ -69,10 +70,15 @@ export function heartTitle(content:ReactNode,recipient:string,song:string){
 
 export function startHearts(panel:any){
     if(timer)return;style=document.createElement("style");style.textContent=css;document.head.append(style);
+    let firstRunChecked=false;
     const tick=async()=>{
         if(syncing)return;syncing=true;
         try{
             const viewer=account();if(!validId.test(viewer))return;
+            if(!firstRunChecked){
+                firstRunChecked=true;
+                void api().heartFirstRun(viewer).then(result=>{if(result?.user){connectionChanged();notice("좋아요 계정이 연결되었어요.");}else if(result?.error)notice(connectionMessage(result.error));}).catch(()=>{});
+            }
             const activity=panel.activity,published=activity?.published;
             const track=activity?.enabled&&!activity.blocked&&published?.details_url&&!panel.current?.track?.advert?{song:published.details_url}:null;
             await api().heartSync(viewer,track);

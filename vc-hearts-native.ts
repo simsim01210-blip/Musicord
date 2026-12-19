@@ -8,6 +8,7 @@ import { setTimeout as wait } from "node:timers/promises";
 const origin="https://musicord-api.lil0ri.com";
 const directory=join(process.env.APPDATA!,"MusicControls","bridge");
 const credential=join(directory,"hearts-session.bin");
+const firstRun=join(directory,"hearts-onboarding-seen");
 const validId=/^\d{15,22}$/;
 type User={id:string;display_name:string};
 type Session={token:string;user:User};
@@ -97,6 +98,18 @@ export async function heartStatus(_event:unknown,account:string){await load();re
 export async function heartConnect(_event:unknown,account:string){
     if(connecting)return connecting;
     connecting=connect(account);try{return await connecting;}finally{connecting=undefined;}
+}
+// Once per installation, offer the official Discord consent page after Discord's
+// current account is available. Declining or closing the page never blocks playback.
+export async function heartFirstRun(event:unknown,account:string){
+    if(!validId.test(account))return null;
+    await load();
+    try{
+        await mkdir(directory,{recursive:true});
+        await writeFile(firstRun,"1",{flag:"wx"});
+    }catch{return null;}
+    if(matching(account))return null;
+    return heartConnect(event,account);
 }
 export async function heartDisconnect(){await load();if(session)await request("/v1/logout","POST",{}).catch(()=>{});await clearSession();return true;}
 export async function heartSync(_event:unknown,account:string,track:Track|null){

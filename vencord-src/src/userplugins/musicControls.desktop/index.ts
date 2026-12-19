@@ -42,8 +42,9 @@ export default definePlugin({
     musicordHideLargeText(activity: MusicordActivity | undefined) {
         return this.isMusicordActivity(activity) && activity?.assets?.large_text === activity?.details || !!this.pausedMusicordProgress(activity);
     },
-    musicordBadgeClass(className: string,image: ActivityImage | undefined) {
-        return image?.text === "Musicord" ? className+" musicord-square-badge" : className;
+    musicordBadgeIs(image: ActivityImage | undefined) { return image?.text === "Musicord"; },
+    musicordBadgeClass(className: string,image: ActivityImage | undefined,inner = false) {
+        return this.musicordBadgeIs(image) ? className+(inner?" musicord-square-badge-image":" musicord-square-badge") : className;
     },
     musicordBadgeUrl(image: ActivityImage | undefined) {
         return image?.text === "Musicord" ? musicordSite : image?.url;
@@ -74,11 +75,15 @@ export default definePlugin({
     }, {
         find: /"size-60":\{imageSize:60,smallImageSize:24,mask:/,
         replacement: [{
+            // Match the Musicord square overlay with an unmasked album image.
+            match: /(children:null!=(\i)\?\(0,(\i)\.jsx\)\(\i\.m,\{text:\i\.text,children:)(\(0,\3\.jsx\)\(\i\.Ay,\{className:(\i\.\i),mask:\i,width:\i,height:\i,children:(\i)\}\))/,
+            replace: "$1$self.musicordBadgeIs($2)?(0,$3.jsx)(\"div\",{className:$5,children:$6}):$4"
+        }, {
             match: /(null!=(\i)&&\(0,\i\.jsx\)\("div",\{className:)(\i\.\i)(,children:\(0,\i\.jsx\)\(\i\.\i,\{href:)\2\.url/,
             replace: "$1$self.musicordBadgeClass($3,$2)$4$self.musicordBadgeUrl($2)"
         }, {
             match: /(text:(\i)\.text,children:\(0,\i\.jsx\)\("div",\{className:)(\i\.\i)(,children:\(0,\i\.jsx\)\(\i\.\i,\{src:\2\.src)/,
-            replace: "$1$self.musicordBadgeClass($3,$2)$4"
+            replace: "$1$self.musicordBadgeClass($3,$2,true)$4"
         }]
     }, {
         find: /let\{start:\i,end:\i\}=\i,\{elapsed:\i,duration:\i,percentage:\i\}=/,

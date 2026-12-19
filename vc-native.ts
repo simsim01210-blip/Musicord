@@ -6,7 +6,7 @@ import { CspPolicies } from "@main/csp";
 import { mkdir, readFile, readdir, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
-export { heartStatus, heartConnect, heartDisconnect, heartSync, heartEvents, heartAcknowledge, heartTrackStatus, heartSend } from "./heartsNative";
+export { heartStatus, heartConnect, heartFirstRun, heartDisconnect, heartSync, heartEvents, heartAcknowledge, heartTrackStatus, heartSend } from "./heartsNative";
 
 for (const domain of ["*.sndcdn.com", "*.scdn.co", "*.spotifycdn.com", "*.ytimg.com", "*.googleusercontent.com", "*.ggpht.com"]) {
     if (!CspPolicies[domain]) CspPolicies[domain] = ["img-src"];
