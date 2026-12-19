@@ -1,0 +1,11 @@
+{
+  "name": "musicord-hearts",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-19",
+  "workers_dev": false,
+  "routes": [{"pattern":"musicord-api.lil0ri.com", "custom_domain":true}],
+  "vars": {"PUBLIC_ORIGIN":"https://musicord-api.lil0ri.com", "DISCORD_CLIENT_ID":"1583833864730705922"},
+  "d1_databases": [{"binding":"DB", "database_name":"musicord-hearts", "database_id":"ba9186d0-89ad-409d-8ac1-ea589a89b5bf", "migrations_dir":"migrations"}],
+  "durable_objects": {"bindings":[{"name":"NOTIFY", "class_name":"Notifications"}]},
+  "migrations": [{"tag":"v1", "new_sqlite_classes":["Notifications"]}]
+}

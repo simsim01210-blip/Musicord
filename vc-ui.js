@@ -2,6 +2,7 @@
 import ErrorBoundary from "@components/ErrorBoundary";
 import { findStore } from "@webpack";
 import { createRoot, React, ReactDOM, FluxDispatcher, UserSettingsProtoStore, ApplicationAssetUtils } from "@webpack/common";
+import { HeartConnectionControl } from "./hearts";
 
 const api = () => VencordNative.pluginHelpers.Musicord;
 function schedulePanelRefresh(panel) {
@@ -39,6 +40,7 @@ const lyricPrefs = {
     search: (song,artist,mode,duration) => api().lyricSearch?.(song,artist,mode,duration) ?? []
 };
 const activityPrefs = {
+    heartControl: () => React.createElement(HeartConnectionControl),
     only: value => api().musicOnly(value),
     store: () => findStore("LocalActivityStore"),
     after(store,key,select) {

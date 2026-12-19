@@ -1783,9 +1783,7 @@ class ListeningActivity {
         const knownDuration=Number.isFinite(duration)&&duration>0;
         const position=Math.max(0,Math.min(knownDuration?duration:Infinity,Number(t.position)||0));
         const start = Math.round(state.receivedAt - position*1000);
-        const pausedTime=t.playing?"":"일시 정지"+(knownDuration?" · "+formatTime(position)+" / "+formatTime(duration):"");
-        const pausedSegments=pausedTime&&knownDuration?Math.round(10*position/duration):null;
-        const pausedBar=pausedSegments===null?"":"━".repeat(pausedSegments)+"●"+"─".repeat(10-pausedSegments);
+        const pausedTime=!t.playing&&knownDuration?formatTime(position)+" / "+formatTime(duration):"";
         let stateText=artist?"by "+artist:advert?"":t.service;
         if(pausedTime){
             if(stateText)stateText=Array.from(stateText).slice(0,128-pausedTime.length-3).join("")+" · "+pausedTime;
@@ -1797,7 +1795,7 @@ class ListeningActivity {
         if (this.last?.identity===identity && this.last.key === key &&
             (!this.last.retryAt || now < this.last.retryAt) && (!t.playing || !knownDuration || Math.abs(this.last.start-start) < 3000)) return;
         const activity = {type:2, name:t.service, details:title,
-            application_id:"0", flags:1, status_display_type:2,buttons:["Musicord"],metadata:{button_urls:[MUSICORD_DOWNLOAD_URL]}};
+            application_id:"0", flags:1, status_display_type:2};
         if(stateText)activity.state=stateText;
         if(link)activity.details_url=link;
         // Discord advances presence timestamps continuously. A paused activity
@@ -1815,9 +1813,10 @@ class ListeningActivity {
             if (this.last !== last) return;
             clearTimeout(timer);
             if (typeof id === "string" && /^mp:external\//.test(id)) {
-                const assets={large_image:id};
-                if(pausedBar)assets.large_text=pausedBar;
-                if(!advert&&badge&&id!==badge)Object.assign(assets,{small_image:badge,small_text:"Musicord",small_url:MUSICORD_DOWNLOAD_URL});
+                const assets={large_image:id,large_text:title,small_text:"Musicord",small_url:MUSICORD_DOWNLOAD_URL};
+                if(link)assets.large_url=link;
+                else if(advert||id===badge)assets.large_url=MUSICORD_DOWNLOAD_URL;
+                if(!advert&&badge&&id!==badge)assets.small_image=badge;
                 this.publish({...activity,assets},last);
             } else {
                 this.images.delete(art);
@@ -2062,7 +2061,7 @@ function SoundCloudCatalogMenu({player, available, session}) {
             h("summary",{"aria-label":"활동이 보이지 않나요?"},
                 h("span",{className:"sc-help-long"},"활동이 보이지 않나요?"),
                 h("span",{className:"sc-help-short"},"도움말")),
-            "일시정지하면 3초 후 활동이 사라져요. Discord 사용자 설정에서 활동 개인정보 → 활동 공유와 해당 서버의 공유 설정을 확인하세요.") : null;
+            "일시정지해도 곡 활동과 재생 위치를 유지합니다. Discord 사용자 설정에서 활동 개인정보 → 활동 공유와 해당 서버의 공유 설정을 확인하세요.") : null;
     const privacy=h("div",{className:"sc-only-row"},
         h("button",{type:"button",title:"가사 자동은 서비스 가사와 LRCLIB를 사용합니다.",
             onClick:()=>void player.lyrics.cycle()},["가사 끔","제공 가사만","가사 자동"][player.lyrics.mode]),
@@ -2070,7 +2069,7 @@ function SoundCloudCatalogMenu({player, available, session}) {
             "aria-checked":activity.only,disabled:!activity.ready,
             title:"이 PC에서 Musicord가 실행 중일 때만 적용돼요. 음악을 멈춰도 게임과 다른 활동은 계속 숨겨요.",
             onClick:()=>void activity.toggleOnly()},"음악만 공유",h("span",{"aria-hidden":true})),
-        activity.filterIssue ? h("div",{className:"sc-activity-help",role:"alert"},activity.filterIssue) : help);
+        activityPrefs.heartControl?.(),activity.filterIssue ? h("div",{className:"sc-activity-help",role:"alert"},activity.filterIssue) : help);
     const header=h("div",{className:"sc-source-head"},
         h("button",{type:"button",className:"sc-brand-toggle",onClick:()=>setChoosing(true),"aria-label":"플랫폼 변경",title:service},
             serviceLogo(selected,15),h("span",null,service),serviceMark(false)),
