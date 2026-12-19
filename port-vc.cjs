@@ -28,7 +28,8 @@ c=c.replaceAll('BdApi.React','React').replaceAll('BdApi.UI.showToast','toast').r
 fs.writeFileSync(path+"renderer.js",c);
 fs.copyFileSync("vc-native.ts",path+"native.ts");
 fs.copyFileSync("vc-hearts-native.ts",path+"heartsNative.ts");
-fs.copyFileSync("vc-hearts.tsx",path+"hearts.tsx");
+const heartLogo="data:image/png;base64,"+fs.readFileSync("Musicord-logo.png").toString("base64");
+fs.writeFileSync(path+"hearts.tsx",read("vc-hearts.tsx").replace("__MUSICORD_LOGO__",heartLogo));
 const constants="vencord-src/src/utils/constants.ts";
 const d=read(constants);
 if(!d.includes("LocalMusic:"))fs.writeFileSync(constants,d.replace("    Ven: {",'    LocalMusic: { name: "Local", id: 0n, badge: false },\n    Ven: {'));

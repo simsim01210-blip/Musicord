@@ -7,10 +7,45 @@ const api=()=>VencordNative.pluginHelpers.Musicord;
 const account=()=>UserStore.getCurrentUser()?.id??"";
 const validId=/^\d{15,22}$/;
 const likedKeys=new Set<string>();
-const notified=new Set<string>();
-let timer:ReturnType<typeof setInterval>|undefined,style:HTMLStyleElement|undefined,syncing=false;
+let timer:ReturnType<typeof setInterval>|undefined,style:HTMLStyleElement|undefined,disposeNotices:(()=>void)|undefined;
+const HEART_NOTICE_LOGO="__MUSICORD_LOGO__";
+const noticeDuration=5000;
+type HeartEvent={id:string;sender:string;created_at:number};
 
 const css=`.musicord-profile-title{display:flex;align-items:center;gap:5px;min-width:0}.musicord-profile-title>:first-child{min-width:0;flex:0 1 auto}.musicord-heart{position:relative;display:grid;place-items:center;width:22px;height:22px;flex:0 0 22px;border:0;border-radius:6px;padding:3px;color:var(--text-muted,#949ba4);background:transparent;cursor:pointer;line-height:1}.musicord-heart svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;transition:transform .18s,color .15s,fill .15s}.musicord-heart:hover:not(:disabled) svg{transform:scale(1.14);color:var(--interactive-active,#ddd)}.musicord-heart[data-liked=true]{color:#e36688}.musicord-heart[data-liked=true] svg{fill:currentColor}.musicord-heart:disabled{cursor:default}.musicord-heart[data-burst=true] svg{animation:musicord-heart-pop .46s cubic-bezier(.23,.92,.26,1.22) both}.musicord-heart-sparks{position:absolute;left:50%;top:50%;width:0;height:0;pointer-events:none;z-index:10}.musicord-heart-sparks i{position:absolute;top:-2px;left:-2px;width:4px;height:4px;border-radius:50%;background:var(--spark);animation:musicord-heart-spark .62s cubic-bezier(.14,.69,.18,1) both;animation-delay:var(--delay);opacity:0}@keyframes musicord-heart-pop{0%{transform:scale(1)}20%{transform:scale(.72)}55%{transform:scale(1.36)}100%{transform:scale(1)}}@keyframes musicord-heart-spark{0%{opacity:0;transform:translate(0,0) scale(.2)}16%{opacity:1;transform:translate(calc(var(--dx)*.25),calc(var(--dy)*.25)) scale(1)}70%{opacity:.8}100%{opacity:0;transform:translate(var(--dx),var(--dy)) scale(.45)}}.musicord-cover-unmasked,.musicord-cover-unmasked img,div:has(> .musicord-square-badge) > :first-child,div:has(> .musicord-square-badge) > :first-child :is(img,svg,[mask],[clip-path]),div:has(> img.musicord-overlay-badge) > img:not(.musicord-overlay-badge),div:has(> img[alt="Musicord"]) > img:not([alt="Musicord"]){mask:none!important;-webkit-mask:none!important;clip-path:none!important}.musicord-square-badge,.musicord-overlay-badge{border-radius:7px!important;border:0!important;outline:0!important;box-shadow:none!important;background:transparent!important;mask:none!important;-webkit-mask:none!important;clip-path:none!important;z-index:1}.musicord-square-badge{overflow:visible!important;padding:0!important}.musicord-square-badge-image,.musicord-square-badge-image img{display:block;border-radius:7px!important;border:0!important;box-shadow:none!important;overflow:hidden!important}.musicord-overlay-badge{object-fit:cover}.musicord-cover-unmasked{overflow:hidden}.sc-hearts-connect{font:inherit!important;font-weight:650!important;padding:3px 6px!important;border-radius:5px!important;cursor:pointer}.sc-hearts-connect:disabled{opacity:.6;cursor:default}@media(prefers-reduced-motion:reduce){.musicord-heart[data-burst=true] svg,.musicord-heart-sparks i{animation:none!important}}`;
+
+const noticeCss=`
+.musicord-like-notice{position:fixed;top:calc(var(--custom-app-top-bar-height,36px) + 12px);right:16px;z-index:2147483647;width:min(344px,calc(100vw - 32px));box-sizing:border-box;overflow:hidden;border-radius:12px;background:var(--background-surface-high,var(--background-base-low,#25262b));color:var(--text-default,#e4e4e7);border:1px solid var(--border-subtle,rgba(128,128,128,.18));box-shadow:0 8px 24px rgba(0,0,0,.18);animation:musicord-notice-in .28s cubic-bezier(.2,.8,.2,1) both;transform-origin:top right;font-family:var(--font-primary,system-ui)}
+.musicord-like-notice[data-closing=true]{animation:musicord-notice-out .17s ease-in both;pointer-events:none}
+.musicord-like-notice-content{display:flex;align-items:center;gap:12px;padding:14px 12px 14px 14px;min-width:0}
+.musicord-like-notice-logo{display:block;width:42px;height:42px;flex:0 0 42px;object-fit:cover;border-radius:9px;background:#000}
+.musicord-like-notice-copy{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px}
+.musicord-like-notice-title{display:flex;align-items:center;gap:7px;color:var(--text-strong,#f6f6f8);font-size:14px;line-height:18px;font-weight:700;letter-spacing:-.2px}
+.musicord-like-notice-heart{color:#f06586;font-size:15px;line-height:1;animation:musicord-heart-pop .46s cubic-bezier(.23,.92,.26,1.22) .12s both}
+.musicord-like-notice-body{font-size:13px;line-height:19px;color:var(--text-default,#dedee1);overflow-wrap:anywhere;margin:0}
+.musicord-like-notice-body strong{font-weight:700;color:var(--text-strong,#f6f6f8)}
+.musicord-like-notice-close{display:grid;place-items:center;margin-left:2px;flex:0 0 24px;width:24px;height:24px;padding:0;border:0;border-radius:6px;background:transparent;color:var(--interactive-icon-default,#a1a1aa);font:21px/1 system-ui;cursor:pointer;align-self:flex-start;transition:background .15s,color .15s}
+.musicord-like-notice-close:hover,.musicord-like-notice-close:focus-visible{background:var(--background-mod-subtle,rgba(128,128,128,.14));color:var(--interactive-icon-hover,#fff)}
+.musicord-like-notice-progress{height:2px;background:#f06586;transform-origin:left center;animation:musicord-notice-progress ${noticeDuration}ms linear both}
+@keyframes musicord-notice-in{from{opacity:0;transform:translate3d(12px,-9px,0) scale(.97)}to{opacity:1;transform:translate3d(0,0,0) scale(1)}}
+@keyframes musicord-notice-out{to{opacity:0;transform:translate3d(12px,-5px,0) scale(.98)}}
+@keyframes musicord-notice-progress{from{transform:scaleX(1)}to{transform:scaleX(0)}}
+@media(prefers-reduced-motion:reduce){.musicord-like-notice,.musicord-like-notice[data-closing=true],.musicord-like-notice-heart{animation:none}.musicord-like-notice-progress{animation:none}}
+`;
+
+function makeHeartNotice(event:HeartEvent,dismiss:()=>void){
+    const card=document.createElement("div");card.className="musicord-like-notice";card.setAttribute("role","status");card.setAttribute("aria-live","polite");
+    const content=document.createElement("div");content.className="musicord-like-notice-content";
+    const logo=document.createElement("img");logo.className="musicord-like-notice-logo";logo.src=HEART_NOTICE_LOGO;logo.alt="";
+    const copy=document.createElement("div");copy.className="musicord-like-notice-copy";
+    const title=document.createElement("div");title.className="musicord-like-notice-title";title.textContent="Musicord";
+    const heart=document.createElement("span");heart.className="musicord-like-notice-heart";heart.textContent="♥";heart.setAttribute("aria-hidden","true");title.append(heart);
+    const body=document.createElement("p");body.className="musicord-like-notice-body";
+    const name=document.createElement("strong");name.textContent=event.sender;body.append(name,"님이 좋아요를 눌렀어요.");copy.append(title,body);
+    const close=document.createElement("button");close.type="button";close.className="musicord-like-notice-close";close.textContent="×";close.setAttribute("aria-label","알림 닫기");close.addEventListener("click",dismiss);
+    const progress=document.createElement("div");progress.className="musicord-like-notice-progress";progress.setAttribute("aria-hidden","true");content.append(logo,copy,close);card.append(content,progress);
+    return card;
+}
 
 function notice(body:string){showNotification({title:"Musicord",body});}
 function connectionChanged(){window.dispatchEvent(new Event("musicord-hearts-connection"));}
@@ -69,30 +104,61 @@ export function heartTitle(content:ReactNode,recipient:string,song:string){
 }
 
 export function startHearts(panel:any){
-    if(timer)return;style=document.createElement("style");style.textContent=css;document.head.append(style);
-    let firstRunChecked=false;
-    const tick=async()=>{
-        if(syncing)return;syncing=true;
+    if(timer)return;style=document.createElement("style");style.textContent=css+noticeCss;document.head.append(style);
+    let running=true,syncing=false,firstRunChecked=false,acking=false,owner="";
+    let pending:HeartEvent[]=[];
+    const completed=new Set<string>(),awaitingAck=new Set<string>();
+    let active:{event:HeartEvent;node:HTMLElement;timeout:ReturnType<typeof setTimeout>}|undefined;
+    const focused=()=>document.visibilityState==="visible"&&document.hasFocus();
+    const removeNotice=()=>{if(active){clearTimeout(active.timeout);active.node.remove();active=undefined;}};
+    const reset=(viewer:string)=>{removeNotice();owner=viewer;pending=[];completed.clear();awaitingAck.clear();};
+    const flushAcks=async()=>{
+        if(acking||!running||!awaitingAck.size||account()!==owner)return;
+        acking=true;const viewer=owner,ids=[...awaitingAck].slice(0,30);
         try{
-            const viewer=account();if(!validId.test(viewer))return;
+            if(await api().heartAcknowledge(viewer,ids)&&owner===viewer){
+                for(const id of ids)awaitingAck.delete(id);
+                if(completed.size>512){for(const id of completed){if(!awaitingAck.has(id)&&!pending.some(event=>event.id===id))completed.delete(id);if(completed.size<=512)break;}}
+            }
+        }catch{}finally{acking=false;}
+    };
+    const showNext=()=>{
+        if(!running||active||!focused()||account()!==owner)return;
+        const event=pending.find(item=>!completed.has(item.id));if(!event)return;
+        const dismiss=()=>{
+            if(active?.event.id!==event.id||active.node.dataset.closing==="true")return;
+            if(!focused()){removeNotice();return;}
+            completed.add(event.id);awaitingAck.add(event.id);clearTimeout(active.timeout);active.node.dataset.closing="true";
+            active.timeout=setTimeout(()=>{removeNotice();showNext();},180);void flushAcks();
+        };
+        const node=makeHeartNotice(event,dismiss);document.body.append(node);
+        active={event,node,timeout:setTimeout(dismiss,noticeDuration)};
+    };
+    const tick=async()=>{
+        if(!running||syncing)return;syncing=true;
+        try{
+            const viewer=account();if(!validId.test(viewer)){reset("");return;}
+            if(viewer!==owner)reset(viewer);
             if(!firstRunChecked){
                 firstRunChecked=true;
                 void api().heartFirstRun(viewer).then(result=>{if(result?.user){connectionChanged();notice("좋아요 계정이 연결되었어요.");}else if(result?.error)notice(connectionMessage(result.error));}).catch(()=>{});
             }
+            const events=await api().heartEvents(viewer);
+            if(!running||account()!==viewer)return;
+            pending=events;
+            if(active&&!completed.has(active.event.id)&&!pending.some(event=>event.id===active?.event.id))removeNotice();
+            showNext();void flushAcks();
             const activity=panel.activity,published=activity?.published;
             const track=activity?.enabled&&!activity.blocked&&published?.details_url&&!panel.current?.track?.advert?{song:published.details_url}:null;
             await api().heartSync(viewer,track);
-            const events=await api().heartEvents(viewer),ids:string[]=[];
-            for(const event of events){
-                if(!notified.has(event.id)){notified.add(event.id);notice(`${event.sender}님이 좋아요를 눌렀어요.`);}
-                ids.push(event.id);
-            }
-            if(ids.length&&await api().heartAcknowledge(viewer,ids))for(const id of ids)notified.delete(id);
         }catch{}finally{syncing=false;}
     };
-    timer=setInterval(()=>void tick(),1500);void tick();
+    const onWindowChange=()=>{if(focused()){showNext();void tick();}else removeNotice();};
+    window.addEventListener("focus",onWindowChange);window.addEventListener("blur",onWindowChange);document.addEventListener("visibilitychange",onWindowChange);
+    disposeNotices=()=>{running=false;removeNotice();window.removeEventListener("focus",onWindowChange);window.removeEventListener("blur",onWindowChange);document.removeEventListener("visibilitychange",onWindowChange);};
+    timer=setInterval(()=>void tick(),1000);void tick();
 }
 export function stopHearts(){
-    clearInterval(timer);timer=undefined;style?.remove();style=undefined;notified.clear();
+    clearInterval(timer);timer=undefined;disposeNotices?.();disposeNotices=undefined;style?.remove();style=undefined;
     const viewer=account();if(validId.test(viewer))void api().heartSync(viewer,null).catch(()=>{});
 }

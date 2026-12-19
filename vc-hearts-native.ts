@@ -20,6 +20,7 @@ let connecting:Promise<{user?:User;error?:string}>|undefined;
 let socket:WebSocket|undefined,retrySocket=0;
 let lastPresence:string|null=null,presenceAt=0,presenceRetryAt=0,lastInbox=0,inboxBusy=false;
 const received=new Map<string,HeartEvent>();
+const acknowledged=new Set<string>();
 
 function load(){
     return loaded??=(async()=>{
@@ -31,7 +32,7 @@ function load(){
     })();
 }
 function closeSocket(){const previous=socket;socket=undefined;previous?.close();}
-async function clearSession(){session=undefined;closeSocket();received.clear();lastPresence=null;presenceAt=0;presenceRetryAt=0;await unlink(credential).catch(()=>{});}
+async function clearSession(){session=undefined;closeSocket();received.clear();acknowledged.clear();lastPresence=null;presenceAt=0;presenceRetryAt=0;await unlink(credential).catch(()=>{});}
 async function request(path:string,method="GET",data?:unknown,token=session?.token){
     const response=await fetch(origin+path,{method,headers:{"Content-Type":"application/json",...(token?{Authorization:"Bearer "+token}:{})},...(data===undefined?{}:{body:JSON.stringify(data)}),credentials:"omit",redirect:"error",signal:AbortSignal.timeout(10000)});
     const result=await response.json() as any;
@@ -43,7 +44,7 @@ async function save(value:Session){
     await mkdir(directory,{recursive:true});
     await writeFile(credential+".tmp",safeStorage.encryptString(JSON.stringify(value)));
     await rename(credential+".tmp",credential);
-    session=value;received.clear();lastPresence=null;presenceAt=0;presenceRetryAt=0;
+    session=value;received.clear();acknowledged.clear();lastPresence=null;presenceAt=0;presenceRetryAt=0;
 }
 async function connect(expected:string){
     if(!validId.test(expected))return {error:"wrong_account"};
@@ -77,7 +78,7 @@ async function collect(){
     try{
         const result=await request("/v1/inbox","GET",undefined,token);
         if(session?.token!==token||result.status!==200||!Array.isArray(result.events))return;
-        for(const event of result.events.slice(0,30))if(/^[a-f0-9]{64}$/.test(event.id)&&typeof event.sender==="string"&&Number.isFinite(event.created_at))received.set(event.id,{id:event.id,sender:event.sender,created_at:event.created_at});
+        for(const event of result.events.slice(0,30))if(/^[a-f0-9]{64}$/.test(event.id)&&!acknowledged.has(event.id)&&typeof event.sender==="string"&&Number.isFinite(event.created_at))received.set(event.id,{id:event.id,sender:event.sender,created_at:event.created_at});
     }catch{}finally{inboxBusy=false;}
 }
 function openSocket(){
@@ -129,7 +130,17 @@ export async function heartSync(_event:unknown,account:string,track:Track|null){
 export async function heartEvents(_event:unknown,account:string){await load();return matching(account)?[...received.values()].slice(0,30):[];}
 export async function heartAcknowledge(_event:unknown,account:string,ids:string[]){
     await load();if(!matching(account)||!Array.isArray(ids)||ids.length>30||!ids.every(id=>/^[a-f0-9]{64}$/.test(id)))return false;
-    try{const result=await request("/v1/ack","POST",{ids});if(result.status===200){for(const id of ids)received.delete(id);return true;}}catch{}return false;
+    const token=session!.token;
+    try{
+        const result=await request("/v1/ack","POST",{ids},token);
+        if(result.status===200&&session?.token===token){
+            const refill=received.size>=30;
+            for(const id of ids){received.delete(id);acknowledged.add(id);}
+            while(acknowledged.size>512)acknowledged.delete(acknowledged.values().next().value!);
+            if(refill)lastInbox=0;
+            return true;
+        }
+    }catch{}return false;
 }
 export async function heartTrackStatus(_event:unknown,account:string,recipient:string,song:string){
     await load();if(!matching(account))return {connected:false,available:false,liked:false};
