@@ -54,6 +54,12 @@ function repeatState(node){
  if(checked==="true")return "all";
  return attr(node,"aria-pressed")==="true"||attr(node,"data-active")==="true"?"all":"off";
 }
+function playbackState(play=button("toggle")){
+ const label=attr(play,"aria-label")||attr(play,"title");
+ if(/pause|일시.?정지/i.test(label)||q("[data-testid=hold-button]",play))return true;
+ if(/\bplay\b|재생/i.test(label))return false;
+ return navigator.mediaSession?.playbackState==="playing";
+}
 function snapshot(){
  const b=bar();if(!b)return null;
  const m=navigator.mediaSession?.metadata,v=media();
@@ -70,7 +76,7 @@ function snapshot(){
  const duration=Number.isFinite(v?.duration)?v.duration:time(yt?(split[1]||""):txt(q("[data-testid=playback-duration]",b)));
  const elapsed=time(txt(q("[data-testid=playback-position]",b)));
  const precise=advert?null:progressPosition(slider("seek"),elapsed,duration);
- const playing=(v?!v.paused:navigator.mediaSession?.playbackState==="playing")||/pause|일시.?정지/i.test(attr(play,"aria-label")+attr(play,"title"))||!!q("[data-testid=hold-button]",play);
+ const playing=playbackState(play);
  const muted=v?v.muted||v.volume===0:vol===0||/unmute|음소거 해제/i.test(attr(button("mute"),"aria-label"));
  const art=picture(q(yt?".thumbnail-image-wrapper,.middle-controls,.content-info-wrapper":"[data-testid=cover-art-image], [data-testid=now-playing-widget]",b))||picture(b)||m?.artwork?.at(-1)?.src||"";
  return {service:name,title,artist,url:advert?"":linkFor(key),art:advert?"":art,playing:!!playing,lyrics:!advert&&typeof serviceLyrics==="function"?serviceLyrics(v,title+"\n"+artist):null,
@@ -78,7 +84,7 @@ function snapshot(){
  shuffle:!!isOn(shuffle),repeat:repeatState(repeat),advert,
  controls:{...controls,volume:!!v||available(volumeSlider),seek:!advert&&duration>0&&(!!v||available(slider("seek"))),mute:!!v||controls.mute}};
 }
-function control({action,value}){
+function control({action,value,playing}){
  const v=media();
  if(["volume","seek"].includes(action)){
   if(!Number.isFinite(value)||value<0||value>1)return false;
@@ -97,6 +103,7 @@ function control({action,value}){
  const btn=button(action);
  if(action==="mute"&&v&&!available(btn)){v.muted=!v.muted;return true}
  if(!available(btn))return false;
+ if(action==="toggle"&&typeof playing==="boolean"&&playbackState(btn)===playing)return true;
  btn.click();return true;
 }
 const songSelector=yt?"ytmusic-responsive-list-item-renderer, ytmusic-player-queue-item, ytmusic-playlist-panel-video-renderer":"[data-testid=tracklist-row],[data-testid=queue-item], [data-testid=now-playing-queue] li";
@@ -167,7 +174,6 @@ function playbackFailure(item){
  if(item.restricted)return "Spotify에서 연령 제한이 표시된 곡이에요. 계정에서 재생 조건을 확인해 주세요.";
  return failed;
 }
-const changed="다른 곡이 재생돼 멈췄어요.";
 let playEpoch=0;
 function matches(t,item){
  if(!t)return false;
@@ -215,12 +221,6 @@ async function verifySelection(item,before,epoch){
   if(!idFrom(t.url)||!t.duration)continue;
   if(wrong!==t.url){wrong=t.url;since=performance.now();continue}
   if(performance.now()-since<(before?.url===wrong?1650:620))continue;
-  const toggle=button("toggle");
-  if(available(toggle)&&pauseLabel(toggle)&&!advertising()){
-   toggle.click();
-   await wait(280);
-   if(!pauseLabel(button("toggle")))throw Error(changed);
-  }
   throw Error("Spotify에서 선택한 곡과 다른 곡이 재생 중이에요.");
  }
  throw Error(playbackFailure(item));
@@ -253,7 +253,7 @@ async function startFromPage(m){
   if(idFrom(location.href)===m.key){
    const go=q('main [data-testid="action-bar-row"] [data-testid="play-button"],main [data-testid="action-bar"] [data-testid="play-button"],main [data-testid="play-button"]');
    if(available(go)&&txt(q("main h1"))===m.title){
-    if(!pauseLabel(go)&&!t?.playing)go.click();
+    if(!pauseLabel(go)&&!(t?.playing&&matches(t,m)))go.click();
     return verifySelection(m,t,epoch);
    }
   }
@@ -299,7 +299,8 @@ async function dispatch(msg){
  }catch(e){return {...reply,status:"error",message:e.message}}
 }
 if(web){
- let settle; const send=()=>web.postMessage({type:"state",track:snapshot(),library:true});
+ let settle; const send=()=>web.postMessage({type:"state",track:transport.state(snapshot()),library:true});
+ const transport=createPlaybackTransport(web,musicFade,()=>available(button("toggle"))?playbackState():undefined,playing=>control({action:"toggle",playing}),send);
  let repeatNode=null,adBar=null,wasAdvert=false;
  const adObserver=typeof MutationObserver==="function"?new MutationObserver(()=>{
   const next=advertising(adBar);
@@ -348,9 +349,13 @@ if(web){
   btn.click();
  }
  web.addEventListener("message",async ({data:m})=>{
+  if(transport.isReply(m))return;
+  if(m.type==="control"&&["toggle","previous","next"].includes(m.action))playEpoch++;
+  if(m.type==="control"&&m.action==="toggle"){transport.request(m);return;}
+  if(m.type==="music-start"||m.type==="control"&&["previous","next","playItem","platform"].includes(m.action))transport.cancel();
   if(m.type==="poll"||m.type==="control"&&m.action==="repeat")observeRepeat();
   if(m.type==="poll" && typeof m.lyricView==="boolean")try{requestLyrics(m.lyricView)}catch{}
-  if(musicFade(m,()=>{control({action:"toggle"});send();clearTimeout(settle);settle=setTimeout(send,100)}))return;
+  if(musicFade(m))return;
   if(m.type==="music-result"){pending.get(m.id)?.(m.result);return}
   if(m.type==="music-read"){
    if(reading===m.id)return;
@@ -369,7 +374,6 @@ if(web){
    try{await startFromPage(m)}catch(e){status="error";message=e.message||failed}
    web.postMessage({type:"catalog",request:m.request,status,message});send();return;
   }
-  if(m.type==="control"&&["toggle","previous","next"].includes(m.action))playEpoch++;
   if(m.type==="control"){const r=await dispatch(m);if(r?.type==="catalog")web.postMessage(r);else if(m.action!=="catalogClose"){clearTimeout(settle);settle=setTimeout(send,100);if(m.action==="volume"||m.action==="seek")return}}
   send();
  });

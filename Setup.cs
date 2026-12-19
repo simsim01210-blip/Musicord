@@ -150,16 +150,34 @@ partial class Setup {
         dynamic link=shell.CreateShortcut(file);
         string previous=link.TargetPath;
         if(File.Exists(file)&&!Owned(previous,"Musicord.exe"))throw new Exception("같은 이름의 다른 시작 프로그램을 보존했습니다.");
-        File.WriteAllText(Path.Combine(pkg,"active"),"Musicord",Utf8);
-        var info=new ProcessStartInfo(exe){UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=pkg};
-        using(var helper=Process.Start(info)){
-            if(helper.WaitForExit(320))throw new Exception("Musicord를 시작하지 못했습니다.");
-        }
-        link.TargetPath=exe;link.WorkingDirectory=pkg;link.Arguments="";
-        link.Description="Musicord · Discord 재생 바";link.Save();
-        if(Owned(previous,"Musicord.exe")&&!String.Equals(previous,exe,StringComparison.OrdinalIgnoreCase)){
-            string prior=Path.Combine(Path.GetDirectoryName(previous),"active");
-            if(File.Exists(prior)&&File.ReadAllText(prior)=="Musicord")File.Delete(prior);
+        string previousPackage=Owned(previous,"Musicord.exe")&&!Same(previous,exe)?Path.GetDirectoryName(previous):null;
+        string priorMarker=previousPackage==null?null:Path.Combine(previousPackage,"active");
+        bool restorePrevious=priorMarker!=null&&File.Exists(priorMarker)&&File.ReadAllText(priorMarker)=="Musicord";
+        string marker=Path.Combine(pkg,"active");
+        try{
+            // Never let two versions attach to the same WebView2 profile.
+            if(previousPackage!=null){
+                StopPackage(previousPackage);
+                // Older helpers may exit shortly before their WebView browser.
+                if(restorePrevious)Thread.Sleep(900);
+            }
+            File.WriteAllText(marker,"Musicord",Utf8);
+            var info=new ProcessStartInfo(exe){UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=pkg};
+            using(var helper=Process.Start(info)){
+                if(helper.WaitForExit(320))throw new Exception("Musicord를 시작하지 못했습니다.");
+            }
+            link.TargetPath=exe;link.WorkingDirectory=pkg;link.Arguments="";
+            link.Description="Musicord · Discord 재생 바";link.Save();
+        }catch{
+            if(File.Exists(marker))StopPackage(pkg);
+            if(restorePrevious){
+                File.WriteAllText(priorMarker,"Musicord",Utf8);
+                if(!DiscordRestart.Running(previous).Any()){
+                    var info=new ProcessStartInfo(previous){UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=previousPackage};
+                    using(var helper=Process.Start(info)){}
+                }
+            }
+            throw;
         }
         if(Owned(older,"MusicSession.exe")){
             string prior=Path.Combine(Path.GetDirectoryName(older),"active");
@@ -379,6 +397,11 @@ partial class Setup {
                     RestoreHooks(Hooks(Local,previous));
                     Prune(Base,pkg,previous);
                 });
+            }
+            if(ready){
+                // Delete the obsolete, separately downloaded recognition cache.
+                try{await Task.Run(()=>DeleteTree(Path.Combine(Base,"AiLyrics")));}
+                catch(IOException){}catch(UnauthorizedAccessException){}
             }
             Report(form,100,(updating?"업데이트 완료":"설치 완료")+(ready?"":" · Discord에서 재생 바를 확인하세요"));
             if(form!=null)await Task.Delay(1200);

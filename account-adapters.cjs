@@ -13,6 +13,6 @@ js+=";"+read("spotify.js")+";"+read("youtube.js");
     const audio=mediaCandidates.find(node=>!node.paused)||mediaCandidates[0];
     const volumeValue = Number.parseFloat(volume?.getAttribute("aria-valuenow"));`);
  js=js.replace("        position: elapsed ?? 0,","        lyrics:isMain&&soundCloudLyricsEnabled?serviceLyrics(audio):null, position: audio?.currentTime ?? elapsed ?? 0, positionPrecise:!!audio,");
- js="(()=>{'use strict';\n"+(main?read("service-lyrics.js"):"function serviceLyrics(){return null;}")+"\n"+fade+"\n"+js+"\n})();";
+ js="(()=>{'use strict';\nconst musicordMain="+main+";\n"+(main?read("service-lyrics.js"):"function serviceLyrics(){return null;}")+"\n"+fade+"\n"+read("playback-transport.js")+"\n"+js+"\n})();";
  new Function(js);write(main?"main.js":"library.js",js);
 }

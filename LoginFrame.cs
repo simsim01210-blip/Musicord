@@ -185,7 +185,7 @@ class LoginFrame : Form {
     readonly PointF[] line=new PointF[109];
     float scale;
     int rail,top,pad;
-    bool loading,changing,linked,blankChild;
+    bool loading,changing,linked,blankChild,pageFailed;
     const string CompleteText="계정 인증이 완료되었습니다.";
     double linkedAt;
     readonly Label success=new Label();
@@ -333,7 +333,13 @@ class LoginFrame : Form {
         }
         back.Enabled=false;
         back.Click+=(s,e)=>{if(auth.CoreWebView2!=null&&auth.CoreWebView2.CanGoBack)auth.GoBack();};
-        refresh.Click+=(s,e)=>{if(auth.CoreWebView2!=null)auth.Reload();};
+        refresh.Click+=async(s,e)=>{
+            var core=auth.CoreWebView2;if(core==null)return;
+            try{
+                if(core.IsSuspended)core.Resume();
+                await core.CallDevToolsProtocolMethodAsync("Page.reload","{\"ignoreCache\":true}");
+            }catch(Exception){try{core.Reload();}catch(InvalidOperationException){Notice("창을 다시 열어 주세요.");}catch(COMException){Notice("창을 다시 열어 주세요.");}}
+        };
         mini.Click+=(s,e)=>WindowState=FormWindowState.Minimized;
         expand.Click+=(s,e)=>ToggleSize();
         exit.Click+=(s,e)=>Close();
@@ -420,12 +426,13 @@ class LoginFrame : Form {
         core.NewWindowRequested+=OnNewWindow;
         core.SourceChanged+=(s,e)=>ShowAddress(core.Source);
         core.HistoryChanged+=(s,e)=>back.Enabled=core.CanGoBack;
-        core.NavigationStarting+=(s,e)=>{loading=true;navStart=Now;Invalidate();};
+        core.NavigationStarting+=(s,e)=>{loading=true;pageFailed=false;navStart=Now;Invalidate();};
         core.NavigationCompleted+=(s,e)=>{
             loading=false;ShowAddress(core.Source);Invalidate();
             bool guestPage=!child&&service=="SoundCloud"&&e.HttpStatusCode==401&&core.Source.StartsWith("https://soundcloud.com/",StringComparison.Ordinal);
-            if(!e.IsSuccess&&!guestPage&&e.WebErrorStatus!=CoreWebView2WebErrorStatus.OperationCanceled&&e.WebErrorStatus!=CoreWebView2WebErrorStatus.ConnectionAborted&&Visible)Notice("페이지를 새로고침해 주세요.");
+            if(!e.IsSuccess&&!guestPage&&e.WebErrorStatus!=CoreWebView2WebErrorStatus.OperationCanceled&&e.WebErrorStatus!=CoreWebView2WebErrorStatus.ConnectionAborted){pageFailed=true;Invalidate();}
         };
+        core.ProcessFailed+=(s,e)=>{loading=false;pageFailed=true;Invalidate();};
     }
     void ShowAddress(string url){
         Uri uri;
@@ -546,7 +553,7 @@ class LoginFrame : Form {
         }
         int sx=U(27),sy=Wide?h-U(108):h-U(35);
         using(var b=new SolidBrush(linked?Color.White:Color.FromArgb(160,160,162)))g.FillEllipse(b,sx,sy-U(3),U(6),U(6));
-        string message=linked?"Discord에 연결했어요":note!=""?note:loading?"페이지 불러오는 중":changing?"계정 변경 대기 중":"로그인 대기 중";
+        string message=linked?"Discord에 연결했어요":note!=""?note:loading?"페이지 불러오는 중":pageFailed?"로딩 실패 · 새로고침":changing?"계정 변경 대기 중":"로그인 대기 중";
         if(!Wide)message=service+"  ·  "+message;
         LabelAt(g,message,body,206,new Rectangle(sx+U(15),sy-U(14),Wide?rail-U(47):done.Left-U(47),U(28)),TextFormatFlags.Left);
     }

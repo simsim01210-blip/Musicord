@@ -81,6 +81,10 @@ sealed partial class AccountPlayer {
             if(Equals(cmd["action"],"playItem")){
                 var key=(string)cmd["item"];
                 if(!key.StartsWith("v:")||!ytKeys.Contains(key)){CatalogError(rid,"곡을 다시 선택해 주세요.");return;}
+                if(kind=="queue"){
+                    Send(main,json.Serialize(new{type="control",action="playItem",kind="queue",item=key,request=rid}));
+                    return;
+                }
                 string id=key.Substring(2);
                 string page=Origin+"/watch?v="+id+(list.Length==0?"":"&list="+list);
                 string start=json.Serialize(new{type="yt-start",request=rid,id=id});
@@ -194,7 +198,7 @@ sealed partial class AccountPlayer {
                         @"<template><div class='playControls'><button class='playControls__play playing'>Pause</button><div class='playControls__soundBadge'><a class='playbackSoundBadge__titleLink' href='/unit/song'>Demo</a></div></div></template>";
                     else if(index==1)html=html.Replace(@"data-testid=""tracklist-row"">",@"data-testid=""tracklist-row""><button data-testid='play-button' onclick='activateDemo()'>Play</button>")+
                         @"<template><footer data-testid='now-playing-bar'><a href='/track/demo' data-testid='context-item-link'>Demo</a><button data-testid='control-button-playpause' aria-label='Pause'></button></footer></template>";
-                    else html+=@"<template><ytmusic-player-bar><span class=""title"">Demo</span><button id=""play-pause-button"">Pause</button></ytmusic-player-bar></template>";
+                    else html+=@"<template><ytmusic-player-bar><span class=""title"">Demo</span><button id=""play-pause-button"">Pause</button><button class=""repeat"" data-repeat-mode=""off"">Repeat</button><button class=""shuffle"" aria-pressed=""false"">Shuffle</button></ytmusic-player-bar></template>";
                     html+=@"<script>
                     let audioTest='waiting';
                     function activateDemo(){
@@ -213,6 +217,10 @@ sealed partial class AccountPlayer {
                             toggle.setAttribute('aria-label',demoAudio.paused?'Play':'Pause');
                             navigator.mediaSession.playbackState=demoAudio.paused?'paused':'playing';
                         };
+                        const ytRepeat=document.querySelector('ytmusic-player-bar .repeat');
+                        if(ytRepeat)ytRepeat.onclick=()=>{ytRepeat.dataset.repeatMode={off:'all',all:'one',one:'off'}[ytRepeat.dataset.repeatMode];};
+                        const ytShuffle=document.querySelector('ytmusic-player-bar .shuffle');
+                        if(ytShuffle)ytShuffle.onclick=()=>ytShuffle.setAttribute('aria-pressed',String(ytShuffle.getAttribute('aria-pressed')!=='true'));
                         const sc=document.querySelector('.playControls');
                         if(sc){
                             const slider=document.createElement('div');
@@ -276,7 +284,6 @@ sealed partial class AccountPlayer {
                     }
                     return;
                 }
-                if(type=="ai-hint"&&index==0){AiHint(m);return;}
                 if(type=="music-library"){await MusicLibrary(origin,m);return;}
                 if(index==1&&type=="catalog")IndexSpotifyRows(m);
                 if(type=="sc-open"&&origin==Origins[0]&&running!=null&&Equals(running["action"],"playItem")&&Equals(running["request"],m["request"])){
@@ -286,7 +293,7 @@ sealed partial class AccountPlayer {
                     pendingStart=data;
                     c.Navigate(target.AbsoluteUri);return;
                 }
-                if(type=="catalog"&&Equals(m["status"],"navigate")&&origin!=Origins[0]){
+                if(type=="catalog"&&Equals(m["status"],"navigate")&&origin!=Origins[0]&&running!=null&&Equals(running["action"],"playItem")&&Equals(running["request"],m["request"])){
                     string key=m["key"] as string;
                     if(!System.Text.RegularExpressions.Regex.IsMatch(key,@"^[\w-]{1,140}$"))return;
                     pendingStart=json.Serialize(new{type="music-start",key=key,title=m["title"],request=m["request"]});

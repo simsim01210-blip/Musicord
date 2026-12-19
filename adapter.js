@@ -28,7 +28,11 @@ function local(msg){
 const send=(tab,msg,timeout)=>tab===1?local(msg):query("lookup",{msg},timeout);
 let soundCloudLyricsEnabled=true;
 const catalog=isMain?createSoundCloudCatalog(send,()=>1):null;
-function emit(){post({type:"state",track:snapshot(),library:true})}
+function emit(){const track=snapshot();post({type:"state",track:transport?.state(track)??track,library:true})}
+const transport=isMain?createPlaybackTransport(port,musicFade,()=>{
+    const node=player()?.querySelector(selectors.toggle);
+    return available(node)?node.classList.contains("playing"):undefined;
+},playing=>control("toggle",undefined,playing),emit):null;
 let settle;
 let skipEpoch = 0;
 async function followSkip(epoch, before) {
@@ -44,7 +48,7 @@ async function followSkip(epoch, before) {
     }
 }
 port.addEventListener("message",async event=>{
-    const msg=event.data;
+    let msg=event.data;
     if(msg.type==="reply")return pending.get(msg.id)?.(msg.value);
     if(!isMain){
         if(msg.type==="lookup" && ["sc-at-page","sc-library-rows"].includes(msg.msg?.type)){
@@ -56,46 +60,8 @@ port.addEventListener("message",async event=>{
         soundCloudLyricsEnabled=msg.lyricView;
         if(!soundCloudLyricsEnabled&&typeof restoreSoundCloudCaptions==="function")restoreSoundCloudCaptions();
     }
-    if(msg.type==="ai-hint"){
-        const key=msg.key;
-        let language="",reference=[];
-        try{
-            const url=new URL(key,location.origin);
-            if(url.origin!==location.origin||url.protocol!=="https:"||!/^\/[^/]+\/[^/]+\/?$/.test(url.pathname)||snapshot()?.url!==key)throw Error("unavailable");
-            const response=await fetch(url.href,{credentials:"omit",redirect:"error",signal:AbortSignal.timeout(2200)});
-            if(!response.ok)throw Error("unavailable");
-            const html=await response.text();if(html.length>1000000)throw Error("unavailable");
-            const doc=new DOMParser().parseFromString(html,"text/html");
-            let description=doc.querySelector('meta[property="og:description"]')?.content||"";
-            // Only extract the selected track's public creator description.
-            for(const script of doc.querySelectorAll("script")){
-                const raw=script.textContent.match(/window\.__sc_hydration\s*=\s*(\[[\s\S]*\])\s*;?\s*$/)?.[1];
-                if(!raw)continue;
-                try{const sound=JSON.parse(raw).find(entry=>entry.hydratable==="sound"&&sameSoundCloudPage(entry.data?.permalink_url,key));
-                    if(typeof sound?.data?.description==="string")description=sound.data.description.slice(0,24000);
-                }catch{}
-                break;
-            }
-            let parts=description.match(/(?:^|\n)\s*(?:lyrics?|가사)\s*[:：]\s*([\s\S]*)/i)?.[1];
-            if(!parts){
-                const lines=description.split(/\r?\n/).map(line=>line.trim()).filter(Boolean);
-                const distinct=new Set(lines.map(line=>line.normalize("NFKC").toLowerCase()));
-                // Some creators paste lyrics without a heading. Require a
-                // substantial, short-line, repeating verse structure.
-                if(lines.length>=12&&distinct.size<=lines.length-2&&lines.filter(line=>line.length>=4&&line.length<=100).length>=lines.length*.85&&!/https?:\/\/|www\.|(?:^|\n)\s*(?:credits?|produced by|mixed by|tracklist)\b/i.test(description))parts=description;
-            }
-            if(parts){
-                reference=parts.split(/\r?\n/).map(line=>line.trim()).filter(line=>line&&line.length<=280&&!/^https?:|^#|^\[(?:verse|chorus|bridge|intro|outro).*\]$/i.test(line)).slice(0,180);
-                if(reference.length<3)reference=[];
-            }
-            const sample=(reference.length?reference.join(" "):description).slice(0,10000);
-            const ko=(sample.match(/[가-힣]/g)||[]).length,latin=(sample.match(/[A-Za-z]/g)||[]).length;
-            if(ko>=18&&ko>latin*.6)language="ko";
-            // A Latin-script description is not necessarily English lyrics.
-        }catch{}
-        post({type:"ai-hint",key,language,reference});return;
-    }
     if(msg.type==="sc-open"){
+        transport.cancel();
         await catalog.resume(msg,post);emit();return;
     }
     if(msg.type==="playlistArt" && /^\/[^/?#\\]+\/sets\/[^/?#\\]+\/?$/.test(msg.path)){
@@ -106,12 +72,14 @@ port.addEventListener("message",async event=>{
         }catch{}
         post({type:"playlistArt",id:msg.id,src});return;
     }
+    if(msg.type==="control"&&["previous","next","playItem","platform"].includes(msg.action))transport.cancel();
     if(msg.type==="control" && !catalog.handle(msg,post)){
-        if (musicFade(msg,()=>{control("toggle");emit();clearTimeout(settle);settle=setTimeout(emit,80)})) return;
         const skip = msg.action === "next" || msg.action === "previous";
         const before = skip && snapshot();
-        if (skip || msg.action === "toggle") skipEpoch++;
-        const sent = control(msg.action,msg.value);
+        if (skip || msg.action === "toggle") {skipEpoch++;soundCloudPlayEpoch++;}
+        if(msg.action==="toggle"){transport.request(msg);return;}
+        if (musicFade(msg)) return;
+        const sent = control(msg.action,msg.value,msg.playing);
         clearTimeout(settle);
         if (skip && sent && before) {
             void followSkip(skipEpoch, before.url || before.title);

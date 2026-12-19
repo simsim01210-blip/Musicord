@@ -8,7 +8,7 @@ Copy-Item ./LICENSE-VencordInstaller.txt ./package/LICENSE-VencordInstaller.txt 
 Copy-Item ./PRIVACY.md ./package/PRIVACY.md -Force
 $dist=Get-ChildItem ./vencord-src/dist -File | Where-Object {$_.Name -match '^(patcher|renderer|preload)\.(js|css)(\.LEGAL\.txt)?$'}
 Compress-Archive -LiteralPath $dist.FullName -DestinationPath package/Vencord.zip -Force
-Compress-Archive -Path ./vencord-src/src/userplugins/musicControls.desktop,MusicSession.cs,Bridge.cs,Setup.cs,Maintenance.cs,DiscordRestart.cs,SoundCloudControls.plugin.js,SetupDependencies.cs,AccountPlayer.cs,AccountRoutes.cs,AccountLyrics.cs,AiLyrics.cs,ProcessAudioCapture.cs,InstallView.cs,LoginFrame.cs,Brand.cs,Musicord.ico,Musicord-logo.png,main.js,library.js -DestinationPath package/Sources.zip -Force
+Compress-Archive -Path ./vencord-src/src/userplugins/musicControls.desktop,MusicSession.cs,Bridge.cs,Setup.cs,Maintenance.cs,DiscordRestart.cs,SoundCloudControls.plugin.js,SetupDependencies.cs,AccountPlayer.cs,AccountRoutes.cs,InstallView.cs,LoginFrame.cs,Brand.cs,Musicord.ico,Musicord-logo.png,main.js,library.js -DestinationPath package/Sources.zip -Force
 $payload = @('package/*.dll','package/LICENSE.txt','package/NOTICE.txt','package/PRIVACY.md','package/0BDFDB.plugin.js','package/LICENSE-*.txt','package/Musicord.exe','package/SoundCloudControls.plugin.js','package/Sources.zip','package/Vencord.zip')
 if($env:MUSICORD_BUNDLE_INSTALLER -eq '1'){$payload += './VencordInstallerCli.exe'}
 Compress-Archive -Path $payload -DestinationPath payload.zip -Force

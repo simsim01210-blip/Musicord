@@ -183,7 +183,9 @@ function startRow(button) {
     return true;
 }
 
+let soundCloudPlayEpoch=0;
 async function playQueueEntry(item) {
+    const epoch=soundCloudPlayEpoch;
     const context = await openQueue();
     if (!context) return false;
     try {
@@ -198,15 +200,16 @@ async function playQueueEntry(item) {
             const transform = style && getComputedStyle(style).transform;
             return transform && transform !== "none" && Math.abs(new DOMMatrixReadOnly(transform).m42 - item.offset) < 4;
         }) ?? (matches.length === 1 ? matches[0] : null);
-        return startRow(row);
+        return epoch===soundCloudPlayEpoch&&startRow(row);
     } finally {
         context.restore();
     }
 }
 
 async function playLibraryEntry(item, direct) {
+    const epoch=soundCloudPlayEpoch;
     if (!item.loadContext && sameSoundCloudPage(snapshot()?.url, item.url)) {
-        return snapshot()?.playing || control("toggle");
+        return control("toggle",undefined,true);
     }
     if (direct && sameSoundCloudPage(location.href, item.url)) {
         const header = document.querySelector(".listenHero .soundTitle, .soundTitle");
@@ -227,7 +230,7 @@ async function playLibraryEntry(item, direct) {
             sameSoundCloudPage(link.closest("a")?.href, item.url));
     }
     const row = anchor?.closest(rowTags);
-    return Boolean(row && startRow(row.querySelector(playableTags)));
+    return epoch===soundCloudPlayEpoch&&Boolean(row && startRow(row.querySelector(playableTags)));
 }
 
 function navigateSoundCloud(value) {

@@ -66,7 +66,7 @@ function snapshot() {
         url: safeUrl(titleLink.closest("a")?.getAttribute("href") || badge.querySelector(".playbackSoundBadge__avatar")?.getAttribute("href"),
             host => host === "soundcloud.com"),
         art: coverUrl ? safeUrl(coverUrl, host => host.endsWith(".sndcdn.com")) : "",
-        playing: playback?.classList.contains("playing") || navigator.mediaSession?.playbackState === "playing",
+        playing: playback ? playback.classList.contains("playing") : navigator.mediaSession?.playbackState === "playing",
         shuffle: root.querySelector(selectors.shuffle)?.matches(".m-shuffling, [aria-pressed='true']") ?? false,
         repeat: repeat?.classList.contains("m-one") ? "one" : repeat?.classList.contains("m-all") ? "all" : "off",
         muted: root.querySelector(".volume")?.matches(".m-muted, .muted") || volumeValue === 0,
@@ -97,7 +97,7 @@ function moveSlider(element, track, fraction, vertical) {
     return true;
 }
 
-function control(action, value) {
+function control(action, value, playing) {
     const root = player();
     if (!root) return false;
     if (action === "seek" || action === "volume") {
@@ -111,6 +111,7 @@ function control(action, value) {
     const selector = Object.hasOwn(selectors, action) && selectors[action];
     const button = selector && root.querySelector(selector);
     if (!available(button)) return false;
+    if (action === "toggle" && typeof playing === "boolean" && button.classList.contains("playing") === playing) return true;
     button.click();
     return true;
 }
@@ -118,7 +119,7 @@ function control(action, value) {
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
     if (sender.id !== chrome.runtime.id) return;
     if (message.type === "snapshot") respond(snapshot());
-    else if (message.type === "control") respond(control(message.action, message.value));
+    else if (message.type === "control") respond(control(message.action, message.value, message.playing));
 });
 
 function announce() {

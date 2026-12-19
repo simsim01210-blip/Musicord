@@ -17,7 +17,7 @@ import { createRoot, React, ReactDOM, FluxDispatcher, UserSettingsProtoStore, Ap
 const api = () => VencordNative.pluginHelpers.Musicord;
 function schedulePanelRefresh(panel) {
     // Only live service lines need low latency. Timed lyrics schedule themselves.
-    const delay=panel.lyrics.mode && panel.clock?.playing && (panel.lyrics.data?.line||panel.lyrics.aiData?.line) ? 100 :
+    const delay=panel.lyrics.mode && panel.clock?.playing && panel.lyrics.data?.line ? 100 :
         panel.clock?.playing || panel.catalogOpen || panel.pendingToggle || panel.pendingSeek ? 500 : 1000;
     if(panel.refreshDelay===delay)return;
     clearInterval(panel.timer);
@@ -46,7 +46,6 @@ async function panelReady(panel) {
     await api().checkLyrics(values);
 }
 const lyricPrefs = {
-    aiAvailable: true,
     mode: value => api().lyricMode?.(value) ?? 2,
     search: (song,artist,mode,duration) => api().lyricSearch?.(song,artist,mode,duration) ?? []
 };
@@ -391,7 +390,6 @@ function playerStyle(UI) {
         .sc-live-lyrics .sc-line[data-slot="1"] {transform:translateY(calc(-50% + 32px))}
         .sc-live-lyrics .sc-line[data-slot="0"]:not([aria-hidden]) {z-index:2}
         .sc-live-lyrics.sc-plain:focus-visible {outline:1px solid #fff6;outline-offset:-2px}
-        .sc-live-lyrics.sc-ai::after {content:"AI";position:absolute;right:8px;top:6px;font-size:9px;font-weight:700;opacity:.7;color:#fff}
         .soundcloud-controls .sc-cover-button {
             cursor: pointer;
             flex-shrink: 0;
@@ -930,7 +928,7 @@ function idleState() {
 function visiblePlayerState(state) {
     if (!state) return "";
     const {title, artist, art, url, duration, playing, repeat, shuffle, controls} = state.track;
-    return JSON.stringify([state.track.account,state.track.idle,state.track.advert,state.track.aiStatus,state.track.volumeLabel, state.track.service, title, artist, art, url, duration, playing, repeat, shuffle, controls, state.library, state.session]);
+    return JSON.stringify([state.track.account,state.track.idle,state.track.advert,state.track.volumeLabel, state.track.service, title, artist, art, url, duration, playing, repeat, shuffle, controls, state.library, state.session]);
 }
 
 function trustedUrl(value, validHost) {
@@ -1439,24 +1437,23 @@ class PlayerLyrics {
         };
         Promise.resolve(lyricPrefs.mode()).then(mode=>{
             if(!this.player)return;
-            this.mode=(lyricPrefs.aiAvailable?[0,1,2,3]:[0,1,2]).includes(mode)?mode:2;
+            this.mode=[0,1,2].includes(mode)?mode:2;
             this.sync();
             if(player.catalogOpen)player.render();
         }).catch(()=>{});
     }
     async cycle(){
-        const next=lyricPrefs.aiAvailable?[2,0,3,1][this.mode]:(this.mode+2)%3;
+        const next=(this.mode+2)%3;
         try { await lyricPrefs.mode(next); }
         catch { toast("가사 설정을 저장하지 못했어요.",{type:"error"});return; }
         if(!this.player)return;
         this.mode=next;this.reset();this.sync();this.player.render();
     }
     stop(){
-        this.stopAi();this.player=null;this.reset();this.node=null;this.cache.clear();
+        this.player=null;this.reset();this.node=null;this.cache.clear();
     }
     reset(){
         clearTimeout(this.lookup);clearTimeout(this.tick);
-        this.stopAi();this.aiEligible=false;this.aiData=null;
         this.key=null;this.local="";this.data=null;this.pending=null;this.plainSource=null;this.lines=null;this.lineSeenAt=null;this.nativePlain=null;this.nativePlainSource="";
         this.draw();
     }
@@ -1494,10 +1491,8 @@ class PlayerLyrics {
                 const hit=this.cache.get(id);
                 if(hit && hit.until>Date.now()){
                     this.data=hit.data?.rows?hit.data:this.nativePlain||hit.data;
-                    this.aiEligible=!this.data;
                 }
                 else {
-                    this.aiEligible=false;
                     const job=this.pending={};
                     this.lookup=setTimeout(async()=>{
                         if(this.pending!==job)return;
@@ -1510,31 +1505,12 @@ class PlayerLyrics {
                         if(this.cache.size>=80)this.cache.delete(this.cache.keys().next().value);
                         this.cache.set(id,{data,until:Date.now()+(data?7200000:120000)});
                         this.data=data?.rows?data:this.nativePlain||data;
-                        this.aiEligible=!this.data;this.syncAi(this.player?.current?.track);this.draw();
+                        this.draw();
                     },150);
                 }
             }else if(this.nativePlain)this.data=this.nativePlain;
-            else this.aiEligible=true;
         }
-        if(this.mode===3&&!this.data&&!this.pending&&!this.nativePlain&&!(t.duration>0&&t.duration<=3600))this.aiEligible=true;
-        this.syncAi(t);
         this.draw();
-    }
-    stopAi(){
-        if(this.aiKey)this.player?.writeCommand?.({action:"lyricsAi",key:this.aiKey,enabled:false});
-        this.aiKey="";this.aiLease=0;this.aiData=null;
-    }
-    syncAi(track){
-        const instrumental=/(?:\binstrumental\b|\boff[ -]?vocal\b|\bkaraoke\b|\bbeat only\b|인스트루멘탈|연주곡|[\[(]\s*(?:MR|inst\.?|반주)\s*[\])])/i.test(track?.title||"");
-        const eligible=lyricPrefs.aiAvailable&&this.mode===3&&this.aiEligible&&!this.pending&&!this.data&&!this.nativePlain&&!instrumental&&["SoundCloud","Spotify","YouTube Music"].includes(track?.service)&&track.playing&&!track.muted&&!track.advert&&!track.idle;
-        if(!eligible){if(this.aiKey)this.stopAi();return;}
-        const key=track.url||track.title;
-        if(this.aiKey!==key){this.stopAi();this.aiKey=key;}
-        if(Date.now()-this.aiLease>=1500){
-            this.aiLease=Date.now();this.player?.writeCommand?.({action:"lyricsAi",key,enabled:true});
-        }
-        const timed=lyricData(track.aiTimedLyrics),line=lyricData(track.aiLyrics);
-        this.aiData=timed?.rows?{...timed,generated:true}:line?.line?{...line,generated:true}:null;
     }
     manual(step){
         if(!this.data?.plain)return;
@@ -1565,7 +1541,7 @@ class PlayerLyrics {
     }
     draw(){
         clearTimeout(this.tick);
-        const el=this.node,c=this.player?.clock,d=this.data||this.aiData;
+        const el=this.node,c=this.player?.clock,d=this.data;
         if(!el)return;
         let values=[],idx=0;
         if(c && d?.rows){
@@ -1598,13 +1574,12 @@ class PlayerLyrics {
         }
         const plain=!!d?.plain;
         el.classList.toggle("sc-paused",!c?.playing||!values.length);
-        const key=JSON.stringify([values,idx,plain,!!d?.generated]);
+        const key=JSON.stringify([values,idx,plain]);
         if(this.shown===key)return;
         this.shown=key;
         const prior=this.window;
         this.window=values.length?{values,idx,source:d}:null;
         el.classList.toggle("sc-plain",plain);
-        el.classList.toggle("sc-ai",!!d?.generated);
         clearTimeout(this.hideTimer);
         if(!values.length){
             el.removeAttribute("tabindex");
@@ -1618,9 +1593,9 @@ class PlayerLyrics {
         }
         el.hidden=false;
         if(plain)el.tabIndex=0;else el.removeAttribute("tabindex");
-        el.title=d.generated?"AI 음성 인식 · 실시간 추정 가사":plain?"시간 정보가 없어요. 방향키로 가사를 넘기세요.":d.approx?"같은 가사의 다른 버전을 참고한 예상 타이밍입니다.":"";
+        el.title=plain?"시간 정보가 없어요. 방향키로 가사를 넘기세요.":d.approx?"같은 가사의 다른 버전을 참고한 예상 타이밍입니다.":"";
         const delta=prior ? idx-prior.idx : 0;
-        const step=prior && ((prior.source===d||prior.source?.generated&&d.generated) && Math.abs(delta)===1 ? delta :
+        const step=prior && (prior.source===d && Math.abs(delta)===1 ? delta :
             values[1] && values[1]===prior.values[2] ? 1 :
             values[1] && values[1]===prior.values[0] ? -1 : 0);
         const moving=!!c?.playing && !!step && !window.matchMedia("(prefers-reduced-motion: reduce)").matches && !!el.animate;
@@ -2115,8 +2090,8 @@ function SoundCloudCatalogMenu({player, available, session}) {
                 h("span",{className:"sc-help-short"},"도움말")),
             "일시정지하면 3초 후 활동이 사라져요. Discord 사용자 설정에서 활동 개인정보 → 활동 공유와 해당 서버의 공유 설정을 확인하세요.") : null;
     const privacy=h("div",{className:"sc-only-row"},
-        h("button",{type:"button",title:"가사 자동은 서비스 가사와 LRCLIB를 사용합니다. AI 가사 자동은 가사를 찾지 못하고 재생 소리를 분석할 수 있을 때만 로컬 음성 인식을 실행합니다. 최초 약 64MB 다운로드가 필요하고 인식 지연과 오류가 생길 수 있습니다. 분석한 구간을 다시 들으면 다음 가사도 표시합니다.",
-            onClick:()=>void player.lyrics.cycle()},player.lyrics.mode===3?({downloading:"AI 가사 설치 중",starting:"AI 가사 준비 중",unavailable:"AI 가사 연결 안 됨",unsupported:"AI 가사 미지원"}[player.current?.track.aiStatus]||"AI 가사 자동"): ["가사 끔","제공 가사만","가사 자동"][player.lyrics.mode]),
+        h("button",{type:"button",title:"가사 자동은 서비스 가사와 LRCLIB를 사용합니다.",
+            onClick:()=>void player.lyrics.cycle()},["가사 끔","제공 가사만","가사 자동"][player.lyrics.mode]),
         h("button",{type:"button",className:"sc-listening",role:"switch","aria-label":"음악만 공유",
             "aria-checked":activity.only,disabled:!activity.ready,
             title:"이 PC에서 Musicord가 실행 중일 때만 적용돼요. 음악을 멈춰도 게임과 다른 활동은 계속 숨겨요.",
@@ -2303,10 +2278,18 @@ export class Panel {
     paint(){
         if (this.pendingToggle) {
             const pending = this.pendingToggle;
-            if (this.current?.session === pending.session && this.current.track.url === pending.url &&
-                this.current.track.playing !== pending.playing && Date.now() < pending.expires) {
+            const sameTrack = this.current?.session === pending.session && this.current.track.url === pending.url && this.current.track.title === pending.title;
+            const now = Date.now();
+            const request=this.current?.track.playbackRequest;
+            const confirmed=request?.id===pending.id && request.pending===false;
+            const legacyConfirmed=!request && now>=pending.confirmAfter && this.current.track.playing===pending.playing;
+            if (sameTrack && now < pending.expires && !confirmed && !legacyConfirmed) {
                 this.current = {...this.current, track: {...this.current.track, playing: pending.playing}};
-            } else this.pendingToggle = null;
+            } else {
+                this.pendingToggle = null;
+                if (sameTrack && this.current.track.playing !== pending.playing)
+                    toast(pending.playing?"서비스에서 재생을 시작하지 못했어요. 연결 상태와 곡의 재생 가능 여부를 확인해 주세요.":"서비스에서 일시 정지 요청을 처리하지 못했어요. 다시 시도해 주세요.", {type:"error"});
+            }
         }
         this.clock = updateClock(this.clock, this.current, performance.now(), Date.now());
         if (this.pendingSeek) {
@@ -2498,8 +2481,8 @@ export class Panel {
                 this.control("previous", "이전 곡"),
                 this.control("toggle", track.idle ? (track.account?"보관함 열기":"음악 서비스 선택") : track.playing ? "일시 정지" : "재생", track.playing ? 1 : 0),
                 this.control("next", "다음 곡"),
-                this.expanded && this.control("repeat", track.service==="Spotify"&&!track.idle&&!track.controls?.repeat
-                    ? "현재 Spotify 재생에서 반복을 사용할 수 없어요"
+                this.expanded && this.control("repeat", !track.idle&&!track.controls?.repeat
+                    ? "현재 "+track.service+" 재생에서 반복을 사용할 수 없어요"
                     : {one: "한 곡 반복", all: "전체 반복", off: "반복 꺼짐"}[track.repeat] ?? "반복",
                     track.repeat === "one" ? 1 : 0, track.repeat !== "off"),
                 this.expanded && this.control("volume", track.volumeLabel || "볼륨", Math.ceil((track.muted ? 0 : track.volume) * 100 / 34))
@@ -2864,11 +2847,16 @@ export class Panel {
     send(action, value) {
         if (action==="mute") this.flushVolume();
         if (!this.current?.track.controls?.[action] || Date.now() - this.current.receivedAt >= STALE_AFTER) return;
-        if (!this.writeCommand({action, value})) {
+        const {track,session}=this.current;
+        const pending=this.pendingToggle;
+        const displayed=pending?.session===session && pending.url===track.url && pending.title===track.title ? pending.playing:track.playing;
+        const playing = action === "toggle" ? !displayed : undefined;
+        const toggleId=action==="toggle"?Date.now()+"-"+(this.toggleSerial=(this.toggleSerial||0)+1):undefined;
+        if (!this.writeCommand({action, value, playing, toggleId})) {
             toast("Musicord에 명령을 전달하지 못했어요.", {type: "error"});
         } else if (action === "toggle") {
-            const {track, session} = this.current;
-            this.pendingToggle = {session, url: track.url, playing: !track.playing, expires: Date.now() + 850};
+            const now = Date.now();
+            this.pendingToggle = {session, url: track.url, title:track.title, playing, id:toggleId, confirmAfter:now+1200, expires: now+6500};
             this.paint();
         } else if (action === "seek" && this.clock) {
             this.clock = {...this.clock, position: value * this.clock.duration, at: performance.now()};

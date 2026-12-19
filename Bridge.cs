@@ -120,12 +120,6 @@ internal static class Bridge
             if (!TryDelete(path) || command == null) continue;
 
             string rawAction = GetString(command, "action");
-            if(rawAction=="lyricsAi"){
-                string key=GetString(command,"key");object enabled;
-                if(key.Length>0&&key.Length<=512&&command.TryGetValue("enabled",out enabled)&&enabled is bool)
-                    emit(json.Serialize(new{type="control",action="lyricsAi",key=key,enabled=enabled}));
-                continue;
-            }
             if (rawAction == "catalog" || rawAction == "playItem" || rawAction == "catalogClose")
             {
                 var catalog = CatalogCommand(command, rawAction);
@@ -141,6 +135,13 @@ internal static class Bridge
             }
             if (!Actions.Contains(rawAction)) continue;
             var payload = new Dictionary<string, object> { { "type", "control" }, { "action", rawAction } };
+            object playing;
+            if (rawAction == "toggle" && command.TryGetValue("playing", out playing) && playing is bool)
+                payload["playing"] = playing;
+            if(rawAction=="toggle"){
+                string id=GetString(command,"toggleId");
+                if(RequestId.IsMatch(id))payload["toggleId"]=id;
+            }
             if (Equals(rawAction, "volume") || Equals(rawAction, "seek"))
             {
                 object rawValue;

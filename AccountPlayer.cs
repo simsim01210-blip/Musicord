@@ -26,6 +26,7 @@ sealed partial class AccountPlayer : LoginFrame {
     static string Preference {get{return Path.Combine(Path.GetDirectoryName(Bridge.Folder),"platform.txt");}}
     static readonly string profile=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"SoundCloudControls","MusicProfile");
     static volatile AccountPlayer window;
+    static volatile Thread playerThread;
     static volatile string state;
     static volatile int choice=-1;
     static int generation;
@@ -116,14 +117,20 @@ sealed partial class AccountPlayer : LoginFrame {
         if(old!=null)old.Post(()=>old.Finish());
     }
     internal static void Suspend(){if(resumed){Quit();resumed=false;}}
+    internal static void Shutdown(){
+        Suspend();
+        // Let the STA dispose every WebView controller before the helper exits.
+        var thread=playerThread;
+        if(thread!=null&&thread!=Thread.CurrentThread)thread.Join(6000);
+    }
     static void Save(string name){
 #if TEST
         if(test&&!endToEnd)return;
 #endif
         try{File.WriteAllText(Preference,name);}catch(IOException){}
     }
-    bool temporaryPlatform;
-    static void Start(int i,bool interactive,bool temporary=false){
+    bool temporaryPlatform,recoveringProfile,spotifyNavigationFailed;
+    static void Start(int i,bool interactive,bool temporary=false,bool recovering=false){
         Quit();choice=i;
         if(i<0)return;
         int g=generation;
@@ -135,6 +142,7 @@ sealed partial class AccountPlayer : LoginFrame {
                     Application.EnableVisualStyles();
                     using(var page=new AccountPlayer(i,g,interactive)){
                         page.temporaryPlatform=temporary;
+                        page.recoveringProfile=recovering;
                         var handle=page.Handle;
                         window=page;
                         if(!page.Live)return;
@@ -147,7 +155,7 @@ sealed partial class AccountPlayer : LoginFrame {
                 }
             }
         }){IsBackground=true};
-        thread.SetApartmentState(ApartmentState.STA);thread.Start();
+        thread.SetApartmentState(ApartmentState.STA);playerThread=thread;thread.Start();
     }
     internal static bool Route(string data,Dictionary<string,object> cmd){
         if(!resumed){
@@ -184,8 +192,6 @@ sealed partial class AccountPlayer : LoginFrame {
         try{BeginInvoke((Action)(()=>{try{fn();}catch(Exception ex){Error(ex);}}));}catch(InvalidOperationException){}
     }
     void Error(Exception ex){
-        StopAi();
-        
 #if TEST
         if(test){Console.Error.WriteLine(ex.ToString());testDone.Set();}
 #endif
@@ -209,11 +215,31 @@ sealed partial class AccountPlayer : LoginFrame {
     }
     async void Finish(){
         if(disposed)return;
-        StopAi();
         SaveVolumeLimit();
+        uint browserPid=0;
+        try{
+            var core=auth.CoreWebView2??main.CoreWebView2;
+            if(core!=null)browserPid=core.BrowserProcessId;
+        }catch(InvalidOperationException){}catch(System.Runtime.InteropServices.COMException){}
         disposed=true;Hide();
         try{await ReleaseLogin();}
-        finally{main.Dispose();ReleaseLibrary();auth.Dispose();Application.ExitThread();}
+        finally{
+            try{main.Dispose();}
+            finally{
+                try{ReleaseLibrary();}
+                finally{
+                    try{auth.Dispose();}
+                    finally{
+                        environment=null;
+                        if(browserPid!=0){
+                            try{using(var browser=Process.GetProcessById((int)browserPid))browser.WaitForExit(1600);}
+                            catch(ArgumentException){}catch(InvalidOperationException){}catch(System.ComponentModel.Win32Exception){}
+                        }
+                        Application.ExitThread();
+                    }
+                }
+            }
+        }
     }
     async void Initialize(){
         try{
@@ -242,7 +268,16 @@ sealed partial class AccountPlayer : LoginFrame {
                 Uri uri;
                 if(e.Uri!="about:blank"&&(!Uri.TryCreate(e.Uri,UriKind.Absolute,out uri)||uri.Scheme!="https"))e.Cancel=true;
             };
-            core.Navigate(Origin+Landing[index]);
+            if(index==1)core.NavigationCompleted+=(s,e)=>{
+                if(!Live||started||test||e.WebErrorStatus==CoreWebView2WebErrorStatus.OperationCanceled)return;
+                spotifyNavigationFailed=!e.IsSuccess&&e.HttpStatusCode==0;
+                if(!spotifyNavigationFailed||recoveringProfile||!Allowed(core.Source))return;
+                // A stale WebView browser can fail every navigation until its
+                // controllers close. Recreate the session once, preserving the profile.
+                recoveringProfile=true;
+                Start(index,requested||Visible,temporaryPlatform,true);
+            };
+            core.Navigate(Origin+(index==1?"/":Landing[index]));
             for(int count=0;Live;count++){
                 await Task.Delay(count<9||Visible?650:1600);
                 if(!Live)return;
@@ -259,6 +294,7 @@ sealed partial class AccountPlayer : LoginFrame {
     }
     const string MusicAccess="한국에서는 YouTube Music 이용권이 필요해요. 로그인에서 이용권이 있는 계정을 선택하세요.";
     const string MusicSignIn="https://music.youtube.com/signin?next=%2F";
+    const string SpotifySignIn="https://accounts.spotify.com/login?continue=https%3A%2F%2Fopen.spotify.com%2F";
     static bool MembershipPage(string url){
         Uri page;
         return Uri.TryCreate(url,UriKind.Absolute,out page) && page.Scheme=="https" &&
@@ -272,7 +308,7 @@ sealed partial class AccountPlayer : LoginFrame {
             (page.Host=="www.youtube.com"||page.Host=="youtube.com"||page.Host=="m.youtube.com") &&
             page.AbsolutePath=="/";
     }
-    string LoginHint {get{return index==2 && (musicRestricted||MembershipPage(auth.CoreWebView2.Source))?MusicAccess:"로그인 필요";}}
+    string LoginHint {get{return index==1&&spotifyNavigationFailed?"로그인 페이지 연결 실패":index==2 && (musicRestricted||MembershipPage(auth.CoreWebView2.Source))?MusicAccess:"로그인 필요";}}
     async Task CheckSignedIn(bool manual){
         if(checking||completing||!Live||auth.CoreWebView2==null)return;
         checking=true;
@@ -340,7 +376,8 @@ sealed partial class AccountPlayer : LoginFrame {
         ChangeMode(started);
         returnedToMusic=false;
         ShowInWorkArea();
-        if(index==2 && (musicRestricted||MembershipPage(auth.CoreWebView2.Source)))auth.CoreWebView2.Navigate(MusicSignIn);
+        if(index==1&&!started&&(Allowed(auth.CoreWebView2.Source)||auth.CoreWebView2.Source=="about:blank"))auth.CoreWebView2.Navigate(SpotifySignIn);
+        else if(index==2 && (musicRestricted||MembershipPage(auth.CoreWebView2.Source)))auth.CoreWebView2.Navigate(MusicSignIn);
         else if(started)auth.CoreWebView2.Navigate(Origin+Landing[index]);
     }
     async void Launch(){
@@ -386,7 +423,10 @@ sealed partial class AccountPlayer : LoginFrame {
         lookupGeneration++;spotifyReadId=-1;musicPage="";ytPage="";ytRequest="";ytSent.Clear();
         if(view!=null)view.Dispose();
     }
-    bool CanSleep(){return Live&&started&&ready&&quiet&&running==null&&requests.Count==0&&(DateTime.UtcNow-lastUse).TotalSeconds>=20;}
+    // A paused song still has a live playback session. Suspending its player
+    // can invalidate that session and cause the next play request to fail.
+    bool resumableTrack;
+    bool CanSleep(){return Live&&started&&ready&&quiet&&!resumableTrack&&running==null&&requests.Count==0&&(DateTime.UtcNow-lastUse).TotalSeconds>=20;}
     static long CacheBytes(string root){
         long bytes=0;
         foreach(string relative in new[]{@"EBWebView\Default\Cache",@"EBWebView\Default\Code Cache",@"EBWebView\Default\Service Worker\CacheStorage"}){
@@ -524,7 +564,6 @@ sealed partial class AccountPlayer : LoginFrame {
     void Forward(string data,Dictionary<string,object> cmd){
         if(!Live||!started)return;
         if(cmd==null){
-            if(aiLyrics!=null && DateTime.UtcNow>=aiLeaseUntil){StopAi();PublishAiTrack();}
             if(library!=null&&libraryInit==null&&running==null&&requests.Count==0&&(DateTime.UtcNow-lastCatalogUse).TotalSeconds>=20){
                 if(!catalogOpen)ReleaseLibrary();
                 else if(!library.Sleeping){lastCatalogUse=DateTime.UtcNow;library.Sleep();}
@@ -541,8 +580,12 @@ sealed partial class AccountPlayer : LoginFrame {
         }
         if(cmd!=null){
             string action=(string)cmd["action"];
-            if(action=="lyricsAi"){AiRequest(cmd);return;}
-            if(action=="seek"||action=="next"||action=="previous"||action=="toggle"){StopAi();aiLeaseKey="";PublishAiTrack();}
+            if(action=="toggle"||action=="next"||action=="previous"){
+                if(running!=null&&Equals(running["action"],"playItem")){
+                    var canceled=running;running=null;pendingStart=null;
+                    if(!BackgroundRequest(canceled))Bridge.Receive(json.Serialize(new{type="catalog",request=canceled["request"],status="error",message="재생 요청이 변경됐어요."}));
+                }
+            }
             if(action=="platform")return;
             if(action=="catalogClose"){
                 catalogOpen=false;
@@ -573,6 +616,7 @@ sealed partial class AccountPlayer : LoginFrame {
             quiet=false;
         }
         Send(main,data);
+        if(cmd!=null&&running==null&&requests.Count>0)Pump();
         if(cmd!=null && Equals(cmd["action"],"volume"))CheckVolume();
     }
     readonly Queue<Dictionary<string,object>> requests=new Queue<Dictionary<string,object>>();
@@ -658,15 +702,14 @@ sealed partial class AccountPlayer : LoginFrame {
         if(!Live)return;
         if(type=="state"){
             var track=msg["track"] as Dictionary<string,object>;
+            resumableTrack=track!=null;
             object advert;
             quiet=track==null||(!Equals(track["playing"],true)&&(!track.TryGetValue("advert",out advert)||!Equals(advert,true)));
             if(!quiet)lastUse=DateTime.UtcNow;
-            RecordAiTrack(track);
-            if(track==null){StopAi();state=awaitingTrack;}
+            if(track==null){state=awaitingTrack;}
             else{
                 ReconcileVolume(track);
                 track["service"]=Names[index];track["account"]=true;
-                UpdateAi();AddAiState(track);
                 state=json.Serialize(new{type="state",library=true,track=track});
             }
             Bridge.Publish(state);

@@ -22,10 +22,12 @@ function createSoundCloudCatalog(send, playerTab) {
         }
     }
 
-    async function waitFor(tab, message, accept, timeout) {
+    async function waitFor(tab, message, accept, timeout, canceled=()=>false) {
         const until = Date.now() + timeout;
         do {
+            if(canceled())return false;
             const response = await send(tab, message, 850);
+            if(canceled())return false;
             if (accept(response)) return true;
             await sleep(100);
         } while (Date.now() < until);
@@ -121,9 +123,11 @@ function createSoundCloudCatalog(send, playerTab) {
             return;
         }
         playingTab = tab;
+        const playEpoch=soundCloudPlayEpoch;
+        const canceled=()=>playEpoch!==soundCloudPlayEpoch;
         try {
             const playing = () => waitFor(tab, {type: "snapshot"},
-                track => track?.playing && sameTrack(track.url, item.url), 4200);
+                track => track?.playing && sameTrack(track.url, item.url), 4200,canceled);
             const attempt = (direct = false) => send(tab, {type: "sc-play-library", item, direct}, 1600);
             let started;
             if (message.kind === "queue") {
@@ -134,6 +138,7 @@ function createSoundCloudCatalog(send, playerTab) {
                 started = (!context||sameSoundCloudPage(location.href,context)) &&
                     await attempt(true) && await playing();
                 if (!started) {
+                    if(canceled())throw Error("재생 요청이 취소됐어요.");
                     // WebView navigation replaces the JS context. Carry the in-memory row IDs across it.
                     const keep=[];
                     let size=0;
@@ -163,6 +168,8 @@ function createSoundCloudCatalog(send, playerTab) {
     return {
         async resume(message,emit) {
             const {request,url,title,keep}=message;
+            const playEpoch=soundCloudPlayEpoch;
+            const canceled=()=>playEpoch!==soundCloudPlayEpoch;
             let started=false;
             try{
                 for(const [key,value] of keep)groups.set(key,value);
@@ -173,7 +180,7 @@ function createSoundCloudCatalog(send, playerTab) {
                     const until=Date.now()+(direct?5400:2600);
                     let ok=false;
                     do{
-                        if(!sameSoundCloudPage(location.href,url))break;
+                        if(canceled()||!sameSoundCloudPage(location.href,url))break;
                         const frame=direct&&document.querySelector("iframe.webiIframe")?.contentDocument;
                         if(frame&&frame.location.origin===location.origin){
                             const play=frame.querySelector('button[aria-label="Play" i],button[aria-label="재생"]');
@@ -184,8 +191,8 @@ function createSoundCloudCatalog(send, playerTab) {
                         if(await playLibraryEntry(item,direct)){ok=true;break;}
                         await delay(95);
                     }while(Date.now()<until);
-                    started=ok&&await waitFor(1,{type:"snapshot"},track=>track?.playing&&sameTrack(track.url,item.url),direct?5500:3100);
-                    if(!started&&!direct){
+                    started=ok&&await waitFor(1,{type:"snapshot"},track=>track?.playing&&sameTrack(track.url,item.url),direct?5500:3100,canceled);
+                    if(!started&&!direct&&!canceled()){
                         emit({...message,url:item.url});return;
                     }
                 }

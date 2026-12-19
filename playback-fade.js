@@ -150,10 +150,17 @@ function createPlaybackFade(port, initialLimit=null) {
         if (msg.type!=="control") return false;
         if (["next","previous","playItem","platform"].includes(msg.action)) reset();
         if (msg.action!=="toggle") return false;
+        if (msg.playing === true) {
+            // A new play request must cancel any delayed pause, even if the
+            // provider still reports that playback is in progress.
+            if (ramp?.pause || ramp?.finishing) reset();
+            return false;
+        }
         const media=active;
         if (!media||media.paused||media.ended||media.muted||media.volume<=0) return false;
         if (!ramp && Object.hasOwn(media,"volume")) return false;
         try {
+            if (msg.playing === false && ramp?.pause) return true;
             if (ramp?.finishing) { reset();return false; }
             if (ramp?.pause) begin(media,1);
             else begin(media,0,()=>{ if (!media.paused && active===media) pause(); });

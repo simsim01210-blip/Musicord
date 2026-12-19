@@ -56,7 +56,7 @@ static class Musicord {
             bool created;
             using(var mutex=new Mutex(true,@"Local\Musicord.Session."+Environment.UserName+"."+Path.GetFileName(home.TrimEnd('\\')),out created)){
                 if(!created)return 0;
-                try{Bridge.Run(Tick,stop);}finally{AccountPlayer.Suspend();}
+                try{Bridge.Run(Tick,stop);}finally{AccountPlayer.Shutdown();}
             }
             return 0;
         }catch(Exception e){Console.Error.WriteLine(e.Message);return 1;}
