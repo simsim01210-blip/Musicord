@@ -10,6 +10,7 @@ import type { ReactNode } from "react";
 type MusicordActivity = { type?: number; application_id?: string; name?: string; details?: string; details_url?: string; buttons?: string[]; metadata?: { button_urls?: string[] }; assets?: { small_text?: string; small_url?: string; large_text?: string; large_url?: string }; state?: string; timestamps?: { start?: number; end?: number } };
 type ActivityImage = { text?: string; alt?: string; url?: string };
 const musicordSite = "https://musicord.lil0ri.com/";
+const MusicordTooltipless = ({children}: {children: ReactNode}) => children;
 let panel: Panel | undefined;
 export default definePlugin({
     name: "Musicord",
@@ -44,6 +45,7 @@ export default definePlugin({
     },
     musicordBadgeIs(image: ActivityImage | undefined) { return image?.text?.trim() === "Musicord" || image?.alt === "Musicord" || image?.url === musicordSite; },
     musicordBadgeAsset(assets: MusicordActivity["assets"]) { return assets?.small_text?.trim() === "Musicord" || assets?.small_url === musicordSite; },
+    musicordTooltip(component: unknown, suppress: boolean) { return suppress ? MusicordTooltipless : component; },
     musicordImageBadgeClass(className: string | undefined, assets: MusicordActivity["assets"]) {
         return this.musicordBadgeAsset(assets) ? (className ?? "")+" musicord-overlay-badge" : className;
     },
@@ -83,11 +85,17 @@ export default definePlugin({
             match: /(children:null!=(\i)\?\(0,(\i)\.jsx\)\(\i\.m,\{text:\i\.text,children:)(\(0,\3\.jsx\)\(\i\.Ay,\{className:(\i\.\i),mask:\i,width:\i,height:\i,children:(\i)\}\))/,
             replace: "$1$self.musicordBadgeIs($2)?(0,$3.jsx)(\"div\",{className:$5+\" musicord-cover-unmasked\",children:$6}):$4"
         }, {
+            match: /(children:null!=(\i)\?\(0,\i\.jsx\)\()(\i\.m)(,\{text:(\i)\.text,children:)/,
+            replace: "$1$self.musicordTooltip($3,$self.musicordBadgeIs($2)||$self.musicordBadgeIs($5))$4"
+        }, {
+            match: /(\}\):\(0,\i\.jsx\)\()(\i\.m)(,\{text:(\i)\.text,children:\(0,\i\.jsx\)\(\"div\",\{className:)/,
+            replace: "$1$self.musicordTooltip($2,$self.musicordBadgeIs($4))$3"
+        }, {
             match: /(null!=(\i)&&\(0,\i\.jsx\)\("div",\{className:)(\i\.\i)(,children:\(0,\i\.jsx\)\(\i\.\i,\{href:)\2\.url/,
             replace: "$1$self.musicordBadgeClass($3,$2)$4$self.musicordBadgeUrl($2)"
         }, {
-            match: /(text:(\i)\.text,children:\(0,\i\.jsx\)\("div",\{className:)(\i\.\i)(,children:\(0,\i\.jsx\)\(\i\.\i,\{src:\2\.src)/,
-            replace: "$1$self.musicordBadgeClass($3,$2,true)$4"
+            match: /(children:\(0,\i\.jsx\)\()(\i\.m)(,\{text:(\i)\.text,children:\(0,\i\.jsx\)\("div",\{className:)(\i\.\i)(,children:\(0,\i\.jsx\)\(\i\.\i,\{src:\4\.src)/,
+            replace: "$1$self.musicordTooltip($2,$self.musicordBadgeIs($4))$3$self.musicordBadgeClass($5,$4,true)$6"
         }]
     }, {
         // Older activity cards still apply a separate CSS circle cutout.
@@ -98,6 +106,9 @@ export default definePlugin({
         }, {
             match: /(alt:(\i)\.small_text\?\?"",src:\(0,\i\.\i\)\([^)]*\),className:)(this\.getTypeClass\("assetsSmallImage",null==\i\?"WithoutLargeImage":void 0\))/,
             replace: "$1$self.musicordImageBadgeClass($3,$2)"
+        }, {
+            match: /(=\(0,\i\.jsx\)\()(\i\.m)(,\{text:""!==((?:\i))\.small_text\?\4\.small_text:null,position:"top",children:)/,
+            replace: "$1$self.musicordTooltip($2,$self.musicordBadgeAsset($4))$3"
         }]
     }, {
         // Compact activity cards apply their own mask to a sibling image.
