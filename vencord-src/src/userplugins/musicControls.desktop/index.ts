@@ -8,7 +8,7 @@ import { Panel } from "./renderer";
 import { heartTitle, startHearts, stopHearts } from "./hearts";
 import type { ReactNode } from "react";
 type MusicordActivity = { type?: number; application_id?: string; name?: string; details?: string; details_url?: string; buttons?: string[]; metadata?: { button_urls?: string[] }; assets?: { small_text?: string; small_url?: string; large_text?: string; large_url?: string }; state?: string; timestamps?: { start?: number; end?: number } };
-type ActivityImage = { text?: string; url?: string };
+type ActivityImage = { text?: string; alt?: string; url?: string };
 const musicordSite = "https://musicord.lil0ri.com/";
 let panel: Panel | undefined;
 export default definePlugin({
@@ -42,12 +42,16 @@ export default definePlugin({
     musicordHideLargeText(activity: MusicordActivity | undefined) {
         return this.isMusicordActivity(activity) && activity?.assets?.large_text === activity?.details || !!this.pausedMusicordProgress(activity);
     },
-    musicordBadgeIs(image: ActivityImage | undefined) { return image?.text === "Musicord"; },
+    musicordBadgeIs(image: ActivityImage | undefined) { return image?.text?.trim() === "Musicord" || image?.alt === "Musicord" || image?.url === musicordSite; },
+    musicordBadgeAsset(assets: MusicordActivity["assets"]) { return assets?.small_text?.trim() === "Musicord" || assets?.small_url === musicordSite; },
+    musicordImageBadgeClass(className: string | undefined, assets: MusicordActivity["assets"]) {
+        return this.musicordBadgeAsset(assets) ? (className ?? "")+" musicord-overlay-badge" : className;
+    },
     musicordBadgeClass(className: string,image: ActivityImage | undefined,inner = false) {
         return this.musicordBadgeIs(image) ? className+(inner?" musicord-square-badge-image":" musicord-square-badge") : className;
     },
     musicordBadgeUrl(image: ActivityImage | undefined) {
-        return image?.text === "Musicord" ? musicordSite : image?.url;
+        return this.musicordBadgeIs(image) ? musicordSite : image?.url;
     },
     patches: [{
         // Discord falls back to created_at when an activity has no timestamps.
@@ -77,13 +81,33 @@ export default definePlugin({
         replacement: [{
             // Match the Musicord square overlay with an unmasked album image.
             match: /(children:null!=(\i)\?\(0,(\i)\.jsx\)\(\i\.m,\{text:\i\.text,children:)(\(0,\3\.jsx\)\(\i\.Ay,\{className:(\i\.\i),mask:\i,width:\i,height:\i,children:(\i)\}\))/,
-            replace: "$1$self.musicordBadgeIs($2)?(0,$3.jsx)(\"div\",{className:$5,children:$6}):$4"
+            replace: "$1$self.musicordBadgeIs($2)?(0,$3.jsx)(\"div\",{className:$5+\" musicord-cover-unmasked\",children:$6}):$4"
         }, {
             match: /(null!=(\i)&&\(0,\i\.jsx\)\("div",\{className:)(\i\.\i)(,children:\(0,\i\.jsx\)\(\i\.\i,\{href:)\2\.url/,
             replace: "$1$self.musicordBadgeClass($3,$2)$4$self.musicordBadgeUrl($2)"
         }, {
             match: /(text:(\i)\.text,children:\(0,\i\.jsx\)\("div",\{className:)(\i\.\i)(,children:\(0,\i\.jsx\)\(\i\.\i,\{src:\2\.src)/,
             replace: "$1$self.musicordBadgeClass($3,$2,true)$4"
+        }]
+    }, {
+        // Older activity cards still apply a separate CSS circle cutout.
+        find: /getTypeClass\("assetsLargeMask"\)/,
+        replacement: [{
+            match: /(\[this\.getTypeClass\("assetsLargeMask"\)\?\?""\]:null!=(\i)\.small_image)/,
+            replace: "$1&&!$self.musicordBadgeAsset($2)"
+        }, {
+            match: /(alt:(\i)\.small_text\?\?"",src:\(0,\i\.\i\)\([^)]*\),className:)(this\.getTypeClass\("assetsSmallImage",null==\i\?"WithoutLargeImage":void 0\))/,
+            replace: "$1$self.musicordImageBadgeClass($3,$2)"
+        }]
+    }, {
+        // Compact activity cards apply their own mask to a sibling image.
+        find: /\[\i\.\i\]:null!=\i\.small_image\}\)\}\),null!=\i\.small_image\?\(0,\i\.jsx\)\("img",\{alt:\i\.small_text/,
+        replacement: [{
+            match: /(\[\i\.\i\]:null!=(\i)\.small_image)(\}\)\}\),null!=\2\.small_image\?\(0,\i\.jsx\)\("img",\{alt:\2\.small_text)/,
+            replace: "$1&&!$self.musicordBadgeAsset($2)$3"
+        }, {
+            match: /(alt:(\i)\.small_text\?\?"",src:\i\(\i,\2\.small_image,\[64,64\]\),className:)(\i\.\i)/,
+            replace: "$1$self.musicordImageBadgeClass($3,$2)"
         }]
     }, {
         find: /let\{start:\i,end:\i\}=\i,\{elapsed:\i,duration:\i,percentage:\i\}=/,
