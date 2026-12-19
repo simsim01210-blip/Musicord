@@ -27,6 +27,10 @@ function slider(action){
 function idFrom(url,list=false){
  try{
   if(!url)return "";
+  if(!yt){
+   const uri=new RegExp("^spotify:"+(list?"playlist":"track")+":([A-Za-z0-9]{22})$").exec(url);
+   if(uri)return uri[1];
+  }
   const u=new URL(url,root);
   if(u.origin!==root)return "";
   const key=yt?(list?u.searchParams.get("list"):u.searchParams.get("v")):u.pathname.match(list?/\/playlist\/([a-zA-Z0-9]+)/:/\/track\/([a-zA-Z0-9]+)/)?.[1];
@@ -34,6 +38,17 @@ function idFrom(url,list=false){
  }catch{return ""}
 }
 const linkFor=(id,list=false)=>!id?"":root+(yt?(list?"/playlist?list=":"/watch?v="):(list?"/playlist/":"/track/"))+id;
+function widgetUris(b){
+ const widget=q('[data-testid="now-playing-widget-v2"],[data-testid="now-playing-widget"]',b);
+ if(!widget)return [];
+ const reactKey=Object.keys(widget).find(key=>key.startsWith('__reactProps$'));
+ const children=reactKey?widget[reactKey]?.children:null;
+ return (Array.isArray(children)?children:[children]).map(child=>child?.props?.uri).filter(uri=>typeof uri==="string");
+}
+function widgetTrackId(b){
+ const ids=[...new Set(widgetUris(b).map(uri=>/^spotify:track:([A-Za-z0-9]{22})$/.exec(uri)?.[1]).filter(Boolean))];
+ return ids.length===1?ids[0]:"";
+}
 function picture(node){
  const img=q("img#img, img",node);
  return img?.currentSrc||img?.src||"";
@@ -71,7 +86,7 @@ function snapshot(){
  const volumeSlider=slider("volume"),vol=Number(volumeSlider?.value??attr(volumeSlider,"aria-valuenow"))/(Number(volumeSlider?.max)||1);
  const play=button("toggle"),repeat=button("repeat"),shuffle=button("shuffle");
  const isOn=n=>attr(n,"aria-pressed")==="true"||attr(n,"data-active")==="true"||n?.hasAttribute("active")||/repeat-all|repeat-one|SHUFFLE_ALL/i.test(attr(n,"repeat-mode")+attr(n,"shuffle-mode"));
- const key=idFrom(titleNode?.href)||idFrom(q("a[href*='/track/']",titleNode)?.href)||idFrom(titleNode?.closest("a[href*='/track/']")?.href)||idFrom(q("a[href*='/track/']",b)?.href);
+ const key=idFrom(titleNode?.href)||idFrom(q("a[href*='/track/']",titleNode)?.href)||idFrom(titleNode?.closest("a[href*='/track/']")?.href)||idFrom(q("a[href*='/track/']",b)?.href)||widgetTrackId(b);
  const controls=Object.fromEntries(Object.keys(tools).map(k=>[k,available(button(k,b))]));
  const duration=Number.isFinite(v?.duration)?v.duration:time(yt?(split[1]||""):txt(q("[data-testid=playback-duration]",b)));
  const elapsed=time(txt(q("[data-testid=playback-position]",b)));
@@ -192,6 +207,7 @@ function progressPosition(input,elapsed,duration){
 }
 function advertising(b=bar()){
  if(!b)return false;
+ if(widgetUris(b).some(uri=>/^spotify:ad:[A-Za-z0-9]+$/i.test(uri)))return true;
  const visible=node=>!node.closest('[hidden]')&&node.getClientRects().length>0&&getComputedStyle(node).visibility!=="hidden";
  // The ad subtitle belongs to the current player, even when Media Session
  // still contains the preceding song. Ignore ads elsewhere in the page.

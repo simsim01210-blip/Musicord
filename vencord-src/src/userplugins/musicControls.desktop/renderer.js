@@ -133,6 +133,14 @@ const STALE_AFTER = 6500;
 const MUSICORD_AD_MARK = "M170 897 200 687 332 644 297 897ZM335 897 398 452 536 407 469 897ZM518 897 566 552 697 597 650 897ZM697 897 771 382 914 336 830 897ZM880 897 923 605 1068 644 1025 897Z";
 const MUSICORD_AD_COVER = "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1254 1254"><path fill="#000" d="M0 0h1254v1254H0z"/><path fill="#fff" d="'+MUSICORD_AD_MARK+'"/></svg>');
 const MUSICORD_DOWNLOAD_URL="https://musicord.lil0ri.com/";
+const MUSICORD_ACTIVITY_AD_ART=MUSICORD_DOWNLOAD_URL+"logo.png";
+function openTrackPage(url){
+    try{
+        if(typeof VencordNative!=="undefined"&&typeof VencordNative.native?.openExternal==="function"){
+            VencordNative.native.openExternal(url)?.catch?.(()=>toast("곡 페이지를 열지 못했어요.",{type:"error"}));
+        }else window.open(url,"_blank","noopener,noreferrer");
+    }catch{toast("곡 페이지를 열지 못했어요.",{type:"error"});}
+}
 
 const CATALOG_TABS = [["queue", "다음 재생"], ["playlists", "내 플레이리스트"], ["likes", "좋아요"]];
 const buttonIcons = {
@@ -483,6 +491,9 @@ function playerStyle(UI) {
             text-overflow: ellipsis;
         }
         .soundcloud-controls .sc-track-line[data-sc-scrolling] > span { width: max-content; }
+        .soundcloud-controls .sc-track-link { display:block; color:inherit; text-decoration:none; }
+        .soundcloud-controls .sc-track-link:hover,
+        .soundcloud-controls .sc-track-link:focus-visible { text-decoration:underline; }
         .soundcloud-controls ${UI.dotCN._spotifycontrolsbartext} { position: relative; font-variant-numeric: tabular-nums; }
         .soundcloud-controls .sc-catalog-anchor {
             position: absolute;
@@ -939,6 +950,27 @@ function trustedUrl(value, validHost) {
     return "";
 }
 
+function songPage(track) {
+    if(!track||track.idle||track.advert)return "";
+    try{
+        const url=new URL(track.url);
+        if(url.protocol!=="https:"||url.username||url.password||url.port)return "";
+        if(track.service==="Spotify"&&url.hostname==="open.spotify.com"){
+            const id=/^\/(?:intl-[a-z-]+\/)?track\/([A-Za-z0-9]{22})\/?$/i.exec(url.pathname)?.[1];
+            return id?url.origin+"/track/"+id:"";
+        }
+        if(track.service==="YouTube Music"&&url.hostname==="music.youtube.com"&&url.pathname==="/watch"){
+            const id=url.searchParams.get("v");
+            return /^[\w-]{11}$/.test(id||"")?url.origin+"/watch?v="+id:"";
+        }
+        if(track.service==="SoundCloud"&&url.hostname==="soundcloud.com"&&/^\/[^/]+\/[^/]+\/?$/.test(url.pathname)&&![...url.searchParams.keys()].some(key=>key.toLowerCase()==="secret_token")){
+            const link=url.origin+url.pathname;
+            return link.length<=256?link:"";
+        }
+    }catch{}
+    return "";
+}
+
 function artworkVariants(source) {
     if (!source) return [];
     if(source.startsWith("data:"))return [source];
@@ -1061,13 +1093,14 @@ function trackDetails(UI) {
             }
         }, create("span", null, label));
     }
-    return React.memo(function SoundCloudTrackDetails({title, artist, expanded, service, idle}) {
+    return React.memo(function SoundCloudTrackDetails({title, artist, expanded, service, idle, link}) {
         const layout = expanded ? "expanded" : "compact";
+        const titleLine=create(TrackLine,{key:layout+title,label:title});
         return create("div", {className: classes._spotifycontrolsdetails + " sc-track-details"},
             create(TextElement, {
                 className: classes._spotifycontrolssong + " sc-track-title",
                 color: TextElement.Colors.PRIMARY
-            }, create(TrackLine, {key: layout + title, label: title})),
+            }, link?create("a",{className:"sc-track-link",href:link,target:"_blank",rel:"noopener noreferrer",title:"곡 페이지 열기",onClick:event=>{event.preventDefault();openTrackPage(link);}},titleLine):titleLine),
             create(TextElement, {
                 className: UI.disCNS.subtext + classes._spotifycontrolsinterpret + " sc-track-artist",
                 color: TextElement.Colors.CUSTOM,
@@ -1202,6 +1235,7 @@ function watchCover(img, row) {
 // End shared thumbnail loader
 
 function activityCovers(track) {
+    if(track.advert===true)return [MUSICORD_ACTIVITY_AD_ART];
     const candidates = [];
     const input = track.art;
     const safe = safeCover(input);
@@ -1774,10 +1808,6 @@ class ListeningActivity {
     getDispatcher() {
         try { return this.dispatcher ||= activityPrefs.dispatcher(); } catch { return null; }
     }
-    cancelPause() {
-        clearTimeout(this.pauseTimer);
-        this.pauseTimer = null;
-    }
     sync(state) {
         let sharing;
         if (this.enabled) {
@@ -1787,46 +1817,40 @@ class ListeningActivity {
         if (this.problem) return;
         const t = state?.track;
         const now = Date.now();
-        if (!this.enabled || this.blocked || !state?.library || !t || t.idle || t.advert ||
-            !["SoundCloud","Spotify","YouTube Music"].includes(t.service) || !t.title ||
+        if (!this.enabled || this.blocked || !state?.library || !t || t.idle ||
+            !["SoundCloud","Spotify","YouTube Music"].includes(t.service) || (!t.advert&&!t.title) || typeof t.playing!=="boolean" ||
             !Number.isFinite(state.receivedAt) || Math.abs(now-state.receivedAt) >= STALE_AFTER) {
-            this.cancelPause();
             if (this.last) this.publish(null, null);
             return;
         }
-        const identity = JSON.stringify([state.session,t.service,t.url,t.title,t.artist]);
-        if (!t.playing) {
-            if (t.playing===false && this.last?.sent && this.last.identity===identity) {
-                // Hold only the activity already visible. A periodic refresh must
-                // neither extend the deadline nor publish an unseen paused song.
-                if (!this.pauseTimer) {
-                    const held=this.last;
-                    this.pauseTimer=setTimeout(()=>{
-                        this.pauseTimer=null;
-                        if (this.last===held) this.publish(null,null);
-                    },3000);
-                }
-            } else {
-                this.cancelPause();
-                if (this.last) this.publish(null,null);
-            }
-            return;
-        }
-        const resumed=!!this.pauseTimer;
-        this.cancelPause();
         // The profile only needs display text and Discord's resolved artwork ID.
         const clean = v => Array.from(String(v || "").replace(/[\u0000-\u001f]/g," ").trim()).slice(0,120).join("");
-        const title = clean(t.title), artist = clean(t.artist);
+        const advert=t.advert===true;
+        const title=advert?t.service+" 광고":clean(t.title),artist=advert?"":clean(t.artist);
+        const link=songPage(t);
+        const identity=JSON.stringify([state.session,t.service,t.url,title,artist,advert]);
         const duration = Number(t.duration);
-        const start = Math.round(state.receivedAt - Math.max(0,Number(t.position)||0)*1000);
+        const knownDuration=Number.isFinite(duration)&&duration>0;
+        const position=Math.max(0,Math.min(knownDuration?duration:Infinity,Number(t.position)||0));
+        const start = Math.round(state.receivedAt - position*1000);
+        const pausedTime=t.playing?"":knownDuration?formatTime(position)+" / "+formatTime(duration):"일시 정지";
+        let stateText=artist?"by "+artist:advert?"":t.service;
+        if(pausedTime){
+            if(stateText)stateText=Array.from(stateText).slice(0,128-pausedTime.length-3).join("")+" · "+pausedTime;
+            else stateText=pausedTime;
+        }
         const covers = activityCovers(t);
         const art = covers.join("\n");
-        const key = JSON.stringify([t.service,title,artist,duration,art]);
-        if (!resumed && this.last?.identity===identity && this.last.key === key &&
-            (!this.last.retryAt || now < this.last.retryAt) && (!duration || Math.abs(this.last.start-start) < 3000)) return;
-        const activity = {type:2, name:t.service, details:title, state:artist ? "by "+artist : t.service,
+        const key = JSON.stringify([t.service,title,artist,duration,art,link,t.playing,pausedTime,advert]);
+        if (this.last?.identity===identity && this.last.key === key &&
+            (!this.last.retryAt || now < this.last.retryAt) && (!t.playing || !knownDuration || Math.abs(this.last.start-start) < 3000)) return;
+        const activity = {type:2, name:t.service, details:title,
             application_id:"0", flags:1, status_display_type:2,buttons:["Musicord"],metadata:{button_urls:[MUSICORD_DOWNLOAD_URL]}};
-        if (duration > 0 && Number.isFinite(duration)) activity.timestamps = {start,end:start+Math.round(duration*1000)};
+        if(stateText)activity.state=stateText;
+        if(link)activity.details_url=link;
+        // Discord advances presence timestamps continuously. A paused activity
+        // uses fixed elapsed/total text until the player resumes.
+        if (t.playing&&knownDuration) activity.timestamps = {start,end:start+Math.round(duration*1000)};
         const last = {key,start,identity};
         if (!art) return this.publish(activity,last);
         if (!this.images.has(art)) {
@@ -1869,7 +1893,6 @@ class ListeningActivity {
         } catch { this.fail("publish"); }
     }
     stop() {
-        this.cancelPause();
         this.redraw = null;
         this.problem = null;
         this.sync(null);
@@ -2414,8 +2437,8 @@ export class Panel {
         const {Clickable, SvgIcon} = UI.LibraryComponents;
         const create = React.createElement;
         const {track} = this.current;
-        const spotifyAd = track.service === "Spotify" && track.advert === true;
-        const original = spotifyAd ? MUSICORD_AD_COVER : safeCover(track.art);
+        const advert = track.advert === true;
+        const original = advert ? MUSICORD_AD_COVER : safeCover(track.art);
         if (original !== this.coverSource) {
             this.clearCoverMotion();
             this.coverSource = original;
@@ -2449,7 +2472,7 @@ export class Panel {
                     this.render();
                 }
             })
-            : spotifyAd ? create("svg",{className:classes._spotifycontrolscover,viewBox:"0 0 1254 1254",width:"100%",height:"100%","aria-hidden":true},create("path",{fill:"#000",d:"M0 0h1254v1254H0z"}),create("path",{fill:"#fff",d:MUSICORD_AD_MARK}))
+            : advert ? create("svg",{className:classes._spotifycontrolscover,viewBox:"0 0 1254 1254",width:"100%",height:"100%","aria-hidden":true},create("path",{fill:"#000",d:"M0 0h1254v1254H0z"}),create("path",{fill:"#fff",d:MUSICORD_AD_MARK}))
             : create("svg",{className:classes._spotifycontrolscover,viewBox:"0 0 40 40",width:"100%",height:"100%","aria-hidden":true},create("rect",{width:40,height:40,rx:5,fill:"currentColor",opacity:.09}),create("path",{fill:"currentColor",opacity:.8,d:"M16 11 30 8v17a5 4 0 1 1-3-3.7v-8.2l-8 1.7V28a5 4 0 1 1-3-3.7Z"}));
         const coverLabel = this.expanded ? "플레이어 접기" : "플레이어 펼치기";
         const player = create("div", {
@@ -2474,7 +2497,7 @@ export class Panel {
                 className: classes._spotifycontrolscovermaximizer,
                 name: SvgIcon.Names.LEFT_CARET
             })),
-            create(this.TrackDetails, {key:this.clock?.identity, title: spotifyAd ? "Spotify 광고" : track.title, artist: spotifyAd ? "" : track.artist, service: track.service, idle: track.idle, expanded: this.expanded}),
+            create(this.TrackDetails, {key:this.clock?.identity, title: advert ? track.service+" 광고" : track.title, artist: advert ? "" : track.artist, service: track.service, idle: track.idle, expanded: this.expanded,link:songPage(track)}),
             create("div", {className: "sc-transport"},
                 this.expanded && this.control("copy", "곡 링크 복사"),
                 this.expanded && this.control("shuffle", "셔플", 0, track.shuffle),
@@ -2615,7 +2638,7 @@ export class Panel {
         const {track} = this.current;
         const classes = UI.disCN;
         const disabled = action === "copy"
-            ? !trustedUrl(track.url, host => ["soundcloud.com","open.spotify.com","music.youtube.com"].includes(host))
+            ? !songPage(track)
             : !track.controls?.[action];
         const glyph = buttonIcons[action][iconIndex] ?? buttonIcons[action][0];
         // UI.Button copies disabled into state on mount. Recreate it only
@@ -2873,7 +2896,7 @@ export class Panel {
     }
 
     async copyTrackLink() {
-        const url = trustedUrl(this.current?.track.url, host => ["soundcloud.com","open.spotify.com","music.youtube.com"].includes(host));
+        const url = songPage(this.current?.track);
         if (!url) return;
         try {
             const clipboard = this.library.LibraryModules.WindowUtils;
